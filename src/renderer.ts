@@ -2,13 +2,11 @@ import { worldToScreen } from './camera'
 import type { Camera } from './camera'
 import type { Graph } from './graph'
 import type { ScreenPositions, Viewport } from './interaction'
+import type { Particle } from './simulation'
 
-export function getScreenPositions(graph: Graph, camera: Camera, viewport: Viewport, time: number): ScreenPositions {
-  const seconds = time * 0.001
-  const drift = 15
-  return new Map(graph.nodes.map(({ id, visual }) => [id, worldToScreen(
-    visual.x + Math.sin(seconds * visual.speed + visual.phase) * drift,
-    visual.y + Math.cos(seconds * visual.speed * 0.8 + visual.phase) * drift,
+export function getScreenPositions(particles: readonly Particle[], camera: Camera, viewport: Viewport): ScreenPositions {
+  return new Map(particles.map(({ nodeId, x, y }) => [nodeId, worldToScreen(
+    x, y,
     camera, viewport.width, viewport.height,
   )]))
 }

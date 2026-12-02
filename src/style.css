@@ -24,3 +24,54 @@ canvas {
   height: 100%;
   background: radial-gradient(ellipse at 50% 48%, #101b22 0%, #080b10 72%);
 }
+
+.physics-panel {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  width: min(290px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  border: 1px solid rgba(145, 192, 207, 0.2);
+  border-radius: 8px;
+  background: rgba(10, 17, 23, 0.94);
+  color: #c9e6e8;
+  font-size: 13px;
+}
+
+.physics-panel summary {
+  padding: 12px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.physics-content {
+  display: grid;
+  gap: 14px;
+  padding: 0 14px 14px;
+}
+
+.physics-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: #91b8bd;
+  font-size: 12px;
+}
+
+.physics-stats strong, .physics-stats output { color: #d3eceb; font-weight: 500; }
+.physics-control { display: grid; gap: 5px; }
+.physics-control span { display: flex; justify-content: space-between; gap: 12px; }
+.physics-control output { color: #91b8bd; }
+.physics-control input { width: 100%; margin: 0; accent-color: #9bd4d7; }
+.physics-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.physics-actions button {
+  padding: 6px 8px;
+  border: 1px solid rgba(145, 192, 207, 0.25);
+  border-radius: 4px;
+  background: #16252d;
+  color: #d3eceb;
+  cursor: pointer;
+  font: inherit;
+}
+.physics-actions button:hover { background: #203640; }

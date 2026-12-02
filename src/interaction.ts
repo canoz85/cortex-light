@@ -1,6 +1,7 @@
 import { screenToWorld } from './camera'
 import type { Camera, Point } from './camera'
 import type { Graph } from './graph'
+import type { Simulation } from './simulation'
 
 export type ScreenPositions = Map<string, Point>
 
@@ -11,6 +12,7 @@ export type InteractionOptions = {
   graph: Graph
   camera: Camera
   viewport: Viewport
+  simulation: Simulation
   onSelect: (id: string | null) => void
 }
 
@@ -19,8 +21,8 @@ export type Interaction = {
   dispose: () => void
 }
 
-export function createInteraction({ canvas, graph, camera, viewport, onSelect }: InteractionOptions): Interaction {
-  let drag: { pointerId: number; x: number; y: number; startX: number; startY: number; moved: boolean } | null = null
+export function createInteraction({ canvas, graph, camera, viewport, simulation, onSelect }: InteractionOptions): Interaction {
+  let drag: { pointerId: number; x: number; y: number; startX: number; startY: number; moved: boolean; nodeId: string | null; offsetX: number; offsetY: number } | null = null
   let pointer: { x: number; y: number } | null = null
   let hovered: string | null = null
   let positions: ScreenPositions = new Map()
@@ -61,6 +63,7 @@ export function createInteraction({ canvas, graph, camera, viewport, onSelect }:
         }))
       }
     }
+    if (drag.nodeId && drag.moved) simulation.release(drag.nodeId)
     drag = null
     canvas.style.cursor = 'grab'
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
@@ -68,7 +71,19 @@ export function createInteraction({ canvas, graph, camera, viewport, onSelect }:
 
   function startDrag(event: PointerEvent) {
     if (!canvas || event.pointerType !== 'mouse' || event.button !== 0 || drag) return
-    drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, moved: false }
+    const rect = canvas.getBoundingClientRect()
+    const x = (event.clientX - rect.left) * viewport.width / rect.width
+    const y = (event.clientY - rect.top) * viewport.height / rect.height
+    const nodeId = hitTest({ x, y })
+    const position = nodeId === null ? undefined : positions.get(nodeId)
+    const world = screenToWorld(x, y, camera, viewport.width, viewport.height)
+    const nodeWorld = position && screenToWorld(position.x, position.y, camera, viewport.width, viewport.height)
+    drag = {
+      pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      startX: event.clientX, startY: event.clientY, moved: false, nodeId,
+      offsetX: nodeWorld ? nodeWorld.x - world.x : 0,
+      offsetY: nodeWorld ? nodeWorld.y - world.y : 0,
+    }
     hovered = null
     canvas.setPointerCapture(event.pointerId)
     canvas.style.cursor = 'grabbing'
@@ -94,8 +109,15 @@ export function createInteraction({ canvas, graph, camera, viewport, onSelect }:
     }
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) <= 5) return
     drag.moved = true
-    camera.x -= (event.clientX - drag.x) / camera.zoom
-    camera.y -= (event.clientY - drag.y) / camera.zoom
+    if (drag.nodeId) {
+      const x = (event.clientX - rect.left) * width / rect.width
+      const y = (event.clientY - rect.top) * height / rect.height
+      const world = screenToWorld(x, y, camera, width, height)
+      simulation.pin(drag.nodeId, world.x + drag.offsetX, world.y + drag.offsetY)
+    } else {
+      camera.x -= (event.clientX - drag.x) / camera.zoom
+      camera.y -= (event.clientY - drag.y) / camera.zoom
+    }
     drag.x = event.clientX
     drag.y = event.clientY
   }
@@ -141,6 +163,7 @@ export function createInteraction({ canvas, graph, camera, viewport, onSelect }:
       canvas.removeEventListener('pointercancel', endDrag)
       canvas.removeEventListener('lostpointercapture', endDrag)
       canvas.removeEventListener('wheel', zoomAtCursor)
+      if (drag?.nodeId && drag.moved) simulation.release(drag.nodeId)
       if (drag && canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId)
       canvas.style.cursor = ''
     },
