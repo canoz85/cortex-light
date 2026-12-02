@@ -25,6 +25,44 @@ canvas {
   background: radial-gradient(ellipse at 50% 48%, #101b22 0%, #080b10 72%);
 }
 
+.search-panel {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  width: min(260px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid rgba(145, 192, 207, 0.2);
+  border-radius: 8px;
+  background: rgba(10, 17, 23, 0.94);
+  color: #c9e6e8;
+  font-size: 13px;
+}
+.search-panel label { display: block; margin-bottom: 8px; font-weight: 600; }
+.search-panel input {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid rgba(145, 192, 207, 0.25);
+  border-radius: 4px;
+  background: #101b22;
+  color: #d3eceb;
+  font: inherit;
+}
+.search-panel p { margin: 9px 0 0; color: #a8c6ca; }
+.search-panel ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.search-panel button {
+  width: 100%;
+  padding: 7px 4px;
+  border: 0;
+  background: transparent;
+  color: #d3eceb;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.search-panel button:hover, .search-panel button:focus-visible { background: #203640; }
+
 .physics-panel {
   position: fixed;
   top: 16px;
@@ -75,3 +113,7 @@ canvas {
   font: inherit;
 }
 .physics-actions button:hover { background: #203640; }
+
+@media (max-width: 620px) {
+  .search-panel, .physics-panel { width: min(220px, calc(50vw - 24px)); }
+}

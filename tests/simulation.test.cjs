@@ -14,6 +14,7 @@ function loadTypeScript(name) {
   const module = new Module(filename, moduleParent)
   module.filename = filename
   module.paths = Module._nodeModulePaths(path.dirname(filename))
+  module.require = (id) => id.startsWith('./') ? loadTypeScript(id.slice(2)) : require(id)
   module._compile(compiled, filename)
   return module.exports
 }

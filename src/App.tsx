@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Camera } from './camera'
-import { graph } from './graph'
+import { createExploration } from './exploration'
+import type { ExpansionState } from './exploration'
+import { createGraphStore } from './graphStore'
 import { createInteraction } from './interaction'
 import type { Viewport } from './interaction'
 import { getScreenPositions, renderGraph } from './renderer'
 import { createSimulation, defaultSimulationParameters } from './simulation'
 import type { Simulation, SimulationParameters } from './simulation'
+import { StaticKnowledgeProvider } from './staticKnowledgeProvider'
+import type { KnowledgeNode, KnowledgeProvider } from './knowledge'
 
 const controls: { key: 'repulsion' | 'springStrength' | 'springLength' | 'damping'; label: string; min: number; max: number; step: number }[] = [
   { key: 'repulsion', label: 'Repulsion', min: 0, max: 50000, step: 500 },
@@ -22,8 +26,27 @@ export default function App() {
   const energyRef = useRef<HTMLOutputElement>(null)
   const pausedRef = useRef(false)
   const resetClockRef = useRef(false)
+  const graphStoreRef = useRef<ReturnType<typeof createGraphStore> | null>(null)
+  if (!graphStoreRef.current) graphStoreRef.current = createGraphStore()
+  const graphStore = graphStoreRef.current
+  const explorationRef = useRef<ReturnType<typeof createExploration> | null>(null)
+  if (!explorationRef.current) {
+    const provider: KnowledgeProvider = new StaticKnowledgeProvider()
+    explorationRef.current = createExploration({
+      provider, graphStore,
+      getCenter: () => ({ x: cameraRef.current.x, y: cameraRef.current.y }),
+      getPosition: (id) => simulationRef.current?.particles.find((particle) => particle.nodeId === id),
+    })
+  }
+  const exploration = explorationRef.current
+  const searchVersion = useRef(0)
+  const [counts, setCounts] = useState({ nodes: 0, edges: 0 })
   const [paused, setPaused] = useState(false)
   const [parameters, setParameters] = useState<SimulationParameters>({ ...defaultSimulationParameters })
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<KnowledgeNode[]>([])
+  const [searchStatus, setSearchStatus] = useState<'idle' | 'loading' | 'done' | 'failed'>('idle')
+  const [expansionStatus, setExpansionStatus] = useState<{ id: string; state: ExpansionState } | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -32,11 +55,23 @@ export default function App() {
 
     const viewport: Viewport = { width: 0, height: 0 }
     const camera = cameraRef.current
-    const simulation = createSimulation(graph)
+    const simulation = createSimulation(graphStore.getGraph())
     simulationRef.current = simulation
+    const unsubscribe = graphStore.subscribe((added) => {
+      simulation.addGraph(added)
+      const current = graphStore.getGraph()
+      setCounts({ nodes: current.nodes.length, edges: current.edges.length })
+    })
+    const unsubscribeExploration = exploration.subscribe((id, state) => {
+      if (selectedRef.current === id) setExpansionStatus({ id, state })
+    })
     const interaction = createInteraction({
-      canvas, graph, camera, viewport, simulation,
-      onSelect: (id) => { selectedRef.current = id },
+      canvas, graph: graphStore.getGraph, camera, viewport, simulation,
+      onSelect: (id) => {
+        selectedRef.current = id
+        setExpansionStatus(id ? { id, state: exploration.getExpansionState(id) } : null)
+        if (id) void exploration.expand(id).catch(() => {})
+      },
     })
     let frame = 0
     let previousTime: number | null = null
@@ -63,7 +98,7 @@ export default function App() {
       if (!pausedRef.current) simulation.advance(elapsed)
       const positions = getScreenPositions(simulation.particles, camera, viewport)
       const hovered = interaction.updateFrame(positions, camera.zoom)
-      renderGraph({ context, graph, camera, viewport, positions, hovered, selectedId: selectedRef.current })
+      renderGraph({ context, graph: graphStore.getGraph(), camera, viewport, positions, hovered, selectedId: selectedRef.current })
       if (energyRef.current && time - lastEnergyTime >= 250) {
         energyRef.current.textContent = simulation.kineticEnergy().toFixed(2)
         lastEnergyTime = time
@@ -76,11 +111,49 @@ export default function App() {
     frame = window.requestAnimationFrame(draw)
     return () => {
       interaction.dispose()
+      unsubscribe()
+      unsubscribeExploration()
+      searchVersion.current++
       simulationRef.current = null
       window.removeEventListener('resize', resize)
       window.cancelAnimationFrame(frame)
     }
-  }, [])
+  }, [graphStore, exploration])
+
+  async function search(value: string) {
+    setQuery(value)
+    const version = ++searchVersion.current
+    if (!value.trim()) {
+      setResults([])
+      setSearchStatus('idle')
+      return
+    }
+    setSearchStatus('loading')
+    try {
+      const result = await exploration.search(value)
+      if (version !== searchVersion.current) return
+      setResults(result.nodes)
+      setSearchStatus('done')
+    } catch {
+      if (version !== searchVersion.current) return
+      setResults([])
+      setSearchStatus('failed')
+    }
+  }
+
+  function selectResult(node: KnowledgeNode) {
+    try {
+      exploration.addResult(node)
+      selectedRef.current = node.id
+      setExpansionStatus({ id: node.id, state: exploration.getExpansionState(node.id) })
+      setQuery('')
+      setResults([])
+      setSearchStatus('idle')
+      searchVersion.current++
+    } catch {
+      setSearchStatus('failed')
+    }
+  }
 
   function updateParameter(key: keyof SimulationParameters, value: number) {
     simulationRef.current?.setParameters({ [key]: value })
@@ -107,12 +180,27 @@ export default function App() {
   return (
     <>
       <canvas ref={canvasRef} aria-label="An animated constellation of connected nodes" />
+      <section className="search-panel" aria-label="Explore knowledge">
+        <label htmlFor="concept-search">Explore concepts</label>
+        <input id="concept-search" type="search" value={query} placeholder="Search concepts"
+          onChange={(event) => { void search(event.currentTarget.value) }} />
+        <div aria-live="polite">
+          {searchStatus === 'loading' && <p>Searching…</p>}
+          {searchStatus === 'failed' && <p>Unable to search or add this concept. Try again.</p>}
+          {searchStatus === 'done' && results.length === 0 && <p>No concepts found.</p>}
+          {searchStatus === 'done' && results.length > 0 && <ul>
+            {results.map((node) => <li key={node.id}><button type="button" onClick={() => selectResult(node)}>{node.label}</button></li>)}
+          </ul>}
+          {expansionStatus?.state === 'loading' && <p>Loading connections…</p>}
+          {expansionStatus?.state === 'failed' && <p>Could not load connections. Click the node to retry.</p>}
+        </div>
+      </section>
       <details className="physics-panel" open>
         <summary>Physics playground</summary>
         <div className="physics-content">
           <div className="physics-stats">
-            <span>Nodes <strong>{graph.nodes.length}</strong></span>
-            <span>Edges <strong>{graph.edges.length}</strong></span>
+            <span>Nodes <strong>{counts.nodes}</strong></span>
+            <span>Edges <strong>{counts.edges}</strong></span>
             <span>Energy <output ref={energyRef}>0.00</output></span>
           </div>
           {controls.map(({ key, label, min, max, step }) => (

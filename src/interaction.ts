@@ -9,7 +9,7 @@ export type Viewport = { width: number; height: number }
 
 export type InteractionOptions = {
   canvas: HTMLCanvasElement
-  graph: Graph
+  graph: Graph | (() => Graph)
   camera: Camera
   viewport: Viewport
   simulation: Simulation
@@ -31,7 +31,8 @@ export function createInteraction({ canvas, graph, camera, viewport, simulation,
   function hitTest(point: { x: number; y: number }) {
     let closest: string | null = null
     let closestDistance = Infinity
-    graph.nodes.forEach((node) => {
+    const currentGraph = typeof graph === 'function' ? graph() : graph
+    currentGraph.nodes.forEach((node) => {
       const position = positions.get(node.id)
       if (!position) return
       const distance = Math.hypot(point.x - position.x, point.y - position.y)

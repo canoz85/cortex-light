@@ -1,0 +1,105 @@
+import type { Point } from './camera'
+import type { GraphNode } from './graph'
+import type { GraphStore } from './graphStore'
+import type { KnowledgeNode, KnowledgeProvider } from './knowledge'
+
+export type ExpansionState = 'unexplored' | 'loading' | 'expanded' | 'failed'
+
+export type Exploration = {
+  search: KnowledgeProvider['search']
+  addResult: (node: KnowledgeNode) => void
+  expand: (nodeId: string) => Promise<void>
+  getExpansionState: (nodeId: string) => ExpansionState
+  subscribe: (listener: (nodeId: string, state: ExpansionState) => void) => () => void
+}
+
+export function createExploration(options: {
+  provider: KnowledgeProvider
+  graphStore: GraphStore
+  getCenter: () => Point
+  getPosition: (nodeId: string) => Point | undefined
+}): Exploration {
+  const { provider, graphStore, getCenter, getPosition } = options
+  const states = new Map<string, ExpansionState>()
+  const pending = new Map<string, Promise<void>>()
+  const listeners = new Set<(nodeId: string, state: ExpansionState) => void>()
+
+  function setState(id: string, state: ExpansionState) {
+    states.set(id, state)
+    listeners.forEach((listener) => listener(id, state))
+  }
+
+  function visualNode(node: KnowledgeNode, position: Point): GraphNode {
+    return { ...node, visual: { ...position, radius: 2.5, phase: 0, speed: 0.7 } }
+  }
+
+  function offset(id: string): Point {
+    let hash = 2166136261
+    for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619)
+    const angle = ((hash >>> 0) / 0x100000000) * Math.PI * 2
+    return { x: Math.cos(angle) * 160, y: Math.sin(angle) * 160 }
+  }
+
+  function addResult(node: KnowledgeNode) {
+    const current = graphStore.getGraph()
+    const existing = current.nodes.find((item) => item.id === node.id)
+    const center = getCenter()
+    const delta = current.nodes.length ? offset(node.id) : { x: 0, y: 0 }
+    graphStore.addNode(existing ? { ...node, visual: existing.visual } :
+      visualNode(node, { x: center.x + delta.x, y: center.y + delta.y }))
+  }
+
+  function expand(nodeId: string): Promise<void> {
+    const running = pending.get(nodeId)
+    if (running) return running
+    if (states.get(nodeId) === 'expanded') return Promise.resolve()
+    const request = Promise.resolve().then(async () => {
+      try {
+        const fragment = await provider.expand(nodeId)
+        const current = graphStore.getGraph()
+        const existing = new Map(current.nodes.map((node) => [node.id, node]))
+        const existingEdges = new Map(current.edges.map((edge) => [edge.id, edge]))
+        const anchor = getPosition(nodeId) ?? existing.get(nodeId)?.visual
+        if (!anchor || !existing.has(nodeId)) throw new Error('Cannot expand an unknown graph node')
+        const nodes: GraphNode[] = []
+        fragment.nodes.forEach((node) => {
+          const previous = existing.get(node.id)
+          if (previous) {
+            if (node.label !== previous.label || node.description !== previous.description) {
+              throw new Error(`Conflicting node ID: ${node.id}`)
+            }
+            return
+          }
+          const delta = offset(node.id)
+          nodes.push(visualNode(node, { x: anchor.x + delta.x, y: anchor.y + delta.y }))
+        })
+        const edges = fragment.edges.filter((edge) => {
+          const previous = existingEdges.get(edge.id)
+          if (!previous) return true
+          if (edge.sourceId !== previous.sourceId || edge.targetId !== previous.targetId || edge.label !== previous.label) {
+            throw new Error(`Conflicting edge ID: ${edge.id}`)
+          }
+          return false
+        })
+        graphStore.merge({ nodes, edges })
+        setState(nodeId, 'expanded')
+      } catch (error) {
+        setState(nodeId, 'failed')
+        throw error
+      } finally {
+        pending.delete(nodeId)
+      }
+    })
+    pending.set(nodeId, request)
+    setState(nodeId, 'loading')
+    return request
+  }
+
+  return {
+    search: (query) => provider.search(query),
+    addResult,
+    expand,
+    getExpansionState: (id) => states.get(id) ?? 'unexplored',
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
+}

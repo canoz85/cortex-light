@@ -72,6 +72,14 @@ test('animation uses bounded simulation positions for drawing and interaction', 
     const createSimulation = simulationModule.createSimulation
     let appSimulation
     simulationModule.createSimulation = (...args) => { appSimulation = createSimulation(...args); return appSimulation }
+    const storeModule = load('graphStore')
+    const createGraphStore = storeModule.createGraphStore
+    let appStore
+    storeModule.createGraphStore = (...args) => {
+      const store = createGraphStore(...(!appStore ? [graph] : args))
+      if (!appStore) appStore = store
+      return store
+    }
     const { worldToScreen } = load('camera')
     const tree = load('App').default()
     nextFrame(1000)
@@ -102,6 +110,24 @@ test('animation uses bounded simulation positions for drawing and interaction', 
     assert.ok(text.some((entry) => entry.value === graph.nodes[0].label && entry.x === moved.x + 12 && entry.y === moved.y))
     assert.ok(text.some((entry) => entry.value === graph.nodes[0].description))
     assert.ok(text.some((entry) => entry.value === `${graph.nodes[0].label} ${graph.edges[0].label} ${graph.nodes[1].label}` && entry.y === (moved.y + target.y) / 2))
+    const existingParticle = appSimulation.particles[0]
+    appStore.merge({
+      nodes: [{ id: 'dynamic', label: 'Dynamic', description: 'Added later', visual: { x: 1000, y: 900, radius: 2, phase: 0, speed: 1 } }],
+      edges: [{ id: 'dynamic-edge', sourceId: graph.nodes[0].id, targetId: 'dynamic', label: 'connects' }],
+    })
+    assert.equal(appSimulation.particles[0], existingParticle)
+    const dynamic = worldToScreen(1000, 900, { x: 505, y: 490, zoom: 1 }, 1000, 1000)
+    listeners.get('pointermove')({ ...event('pointermove'), clientX: dynamic.x, clientY: dynamic.y })
+    text.length = 0
+    nextFrame(11000)
+    assert.equal(canvas.style.cursor, 'pointer')
+    assert.ok(text.some((entry) => entry.value === 'Dynamic'))
+    assert.ok(text.some((entry) => entry.value === `${graph.nodes[0].label} connects Dynamic`))
+    listeners.get('pointerdown')({ ...event('pointerdown', 1), clientX: dynamic.x, clientY: dynamic.y })
+    listeners.get('pointerup')({ ...event('pointerup'), clientX: dynamic.x, clientY: dynamic.y })
+    text.length = 0
+    nextFrame(11000)
+    assert.ok(text.some((entry) => entry.value === 'Added later'))
     assert.equal(JSON.stringify(graph), original)
     assert.equal(canvas.width, 2000)
     function findAll(element, type) {
@@ -111,7 +137,7 @@ test('animation uses bounded simulation positions for drawing and interaction', 
       return [...(element.type === type ? [element] : []),
         ...(Array.isArray(children) ? children : [children]).flatMap((child) => findAll(child, type))]
     }
-    const sliders = findAll(tree, 'input')
+    const sliders = findAll(tree, 'input').filter((input) => input.props.type === 'range')
     const buttons = findAll(tree, 'button')
     assert.equal(sliders.length, 4)
     sliders[0].props.onChange({ currentTarget: { value: '20000' } })
@@ -136,4 +162,103 @@ test('animation uses bounded simulation positions for drawing and interaction', 
     global.window = previousWindow
   }
   assert.equal(listeners.size, 0)
+})
+
+test('empty app searches, inserts a result, and expands on click but not drag', async () => {
+  const listeners = new Map()
+  let captured = false
+  const context = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} }) :
+    key === 'measureText' ? () => ({ width: 10 }) : () => {}, set: () => true })
+  const canvas = {
+    style: {}, getContext: () => context,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000 }),
+    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: (name) => listeners.delete(name),
+    setPointerCapture: () => { captured = true }, hasPointerCapture: () => captured,
+    releasePointerCapture: () => { captured = false },
+  }
+  const previousWindow = global.window
+  let frame
+  let cleanup
+  global.window = { innerWidth: 1000, innerHeight: 1000, devicePixelRatio: 1,
+    addEventListener() {}, removeEventListener() {}, requestAnimationFrame: (fn) => { frame = fn; return 1 }, cancelAnimationFrame() {} }
+  const refs = []
+  const states = []
+  let refIndex = 0
+  let stateIndex = 0
+  let mounted = false
+  const react = {
+    useRef(initial) { const index = refIndex++; return refs[index] ??= { current: index === 0 ? canvas : initial } },
+    useState(initial) { const index = stateIndex++; if (!(index in states)) states[index] = initial; return [states[index], (value) => { states[index] = value }] },
+    useEffect(effect) { if (!mounted) { mounted = true; cleanup = effect() } },
+  }
+  const cache = new Map()
+  function load(name) {
+    if (cache.has(name)) return cache.get(name).exports
+    const filename = path.resolve(__dirname, '..', 'src', name + (name === 'App' ? '.tsx' : '.ts'))
+    const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText
+    const loaded = new Module(filename, module)
+    cache.set(name, loaded)
+    loaded.require = (id) => id === 'react' ? react : id === 'react/jsx-runtime' ?
+      { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: Symbol('Fragment') } :
+      id.startsWith('./') ? load(id.slice(2)) : require(id)
+    loaded._compile(compiled, filename)
+    return loaded.exports
+  }
+  function findAll(element, type) {
+    if (Array.isArray(element)) return element.flatMap((child) => findAll(child, type))
+    if (!element || typeof element !== 'object') return []
+    return [...(element.type === type ? [element] : []), ...findAll(element.props?.children, type)]
+  }
+  try {
+    let appSimulation
+    const simulationModule = load('simulation')
+    const createSimulation = simulationModule.createSimulation
+    simulationModule.createSimulation = (...args) => { appSimulation = createSimulation(...args); return appSimulation }
+    const provider = load('staticKnowledgeProvider').StaticKnowledgeProvider.prototype
+    const expand = provider.expand
+    let expansionCalls = 0
+    let finishExpansion
+    provider.expand = function (id) { expansionCalls++; return new Promise((resolve) => { finishExpansion = async () => resolve(await expand.call(this, id)) }) }
+    const App = load('App').default
+    function render() { refIndex = 0; stateIndex = 0; return App() }
+    let tree = render()
+    frame(1000)
+    assert.equal(appSimulation.particles.length, 0)
+    let search = findAll(tree, 'input').find((input) => input.props.type === 'search')
+    search.props.onChange({ currentTarget: { value: 'reinforcement learning' } })
+    await Promise.resolve()
+    await Promise.resolve()
+    tree = render()
+    findAll(tree, 'button').find((button) => button.props.children === 'Reinforcement Learning').props.onClick()
+    assert.equal(appSimulation.particles.length, 1)
+    assert.deepEqual({ x: appSimulation.particles[0].x, y: appSimulation.particles[0].y }, { x: 505, y: 490 })
+    frame(1000)
+    const send = (type, x, y, buttons = 0) => listeners.get(type)({ type, pointerType: 'mouse', pointerId: 1, button: 0, buttons, clientX: x, clientY: y })
+    send('pointerdown', 500, 500, 1)
+    send('pointermove', 520, 500, 1)
+    send('pointerup', 520, 500)
+    await Promise.resolve()
+    assert.equal(expansionCalls, 0)
+    frame(1000)
+    send('pointerdown', 520, 500, 1)
+    send('pointerup', 520, 500)
+    await Promise.resolve()
+    assert.equal(expansionCalls, 1)
+    tree = render()
+    assert.ok(findAll(tree, 'p').some((item) => item.props.children === 'Loading connections…'))
+    await finishExpansion()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.ok(appSimulation.particles.length > 1)
+    search = findAll(render(), 'input').find((input) => input.props.type === 'search')
+    search.props.onChange({ currentTarget: { value: 'no-such-concept' } })
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.ok(findAll(render(), 'p').some((item) => item.props.children === 'No concepts found.'))
+  } finally {
+    cleanup?.()
+    global.window = previousWindow
+  }
 })

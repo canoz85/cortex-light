@@ -1,4 +1,6 @@
 import type { Graph } from './graph'
+import { createGraphStore } from './graphStore'
+import type { GraphFragment } from './graphStore'
 
 export type Particle = {
   nodeId: string
@@ -28,6 +30,7 @@ export const defaultSimulationParameters: Readonly<SimulationParameters> = {
 
 export type Simulation = {
   particles: Particle[]
+  addGraph: (fragment: GraphFragment) => void
   step: () => void
   advance: (elapsedSeconds: number) => void
   pin: (nodeId: string, x: number, y: number) => void
@@ -52,17 +55,22 @@ export function createSimulation(graph: Graph, options: Partial<SimulationParame
   }
   setParameters(options)
 
-  const particles = graph.nodes.map(({ id, visual }) => ({
-    nodeId: id, x: visual.x, y: visual.y, vx: 0, vy: 0,
-  }))
-  const byId = new Map(particles.map((particle) => [particle.nodeId, particle]))
-  const initialPositions = particles.map(({ x, y }) => ({ x, y }))
-  const springs = graph.edges.map(({ sourceId, targetId }) => {
-    const source = byId.get(sourceId)
-    const target = byId.get(targetId)
-    if (!source || !target) throw new Error('Graph edge references an unknown node')
-    return [source, target] as const
-  })
+  const definitions = createGraphStore()
+  const particles: Particle[] = []
+  const byId = new Map<string, Particle>()
+  const initialPositions: { x: number; y: number }[] = []
+  const springs: (readonly [Particle, Particle])[] = []
+  function addGraph(fragment: GraphFragment) {
+    const added = definitions.merge(fragment)
+    added.nodes.forEach(({ id, visual }) => {
+      const particle = { nodeId: id, x: visual.x, y: visual.y, vx: 0, vy: 0 }
+      particles.push(particle)
+      byId.set(id, particle)
+      initialPositions.push({ x: visual.x, y: visual.y })
+    })
+    added.edges.forEach(({ sourceId, targetId }) => springs.push([byId.get(sourceId)!, byId.get(targetId)!]))
+  }
+  addGraph(graph)
   let accumulator = 0
   const pinned = new Set<string>()
 
@@ -153,5 +161,5 @@ export function createSimulation(graph: Graph, options: Partial<SimulationParame
     return particles.reduce((total, { vx, vy }) => total + (vx * vx + vy * vy) / 2, 0)
   }
 
-  return { particles, step, advance, pin, release, getParameters: () => ({ ...parameters }), setParameters, resetLayout, kineticEnergy }
+  return { particles, addGraph, step, advance, pin, release, getParameters: () => ({ ...parameters }), setParameters, resetLayout, kineticEnergy }
 }

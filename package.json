@@ -9,6 +9,8 @@
     "test:simulation": "node tests/simulation.test.cjs",
     "test:integration": "node tests/integration.test.cjs",
     "test:interaction": "node tests/interaction.test.cjs",
+    "test:graph": "node tests/graphStore.test.cjs",
+    "test": "node --test tests/*.test.cjs",
     "preview": "vite preview"
   },
   "dependencies": {
