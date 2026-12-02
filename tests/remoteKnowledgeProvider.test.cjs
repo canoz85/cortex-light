@@ -72,6 +72,8 @@ test('HTTP, network, invalid JSON, and malformed structures reject without a fal
   }
   const http = new RemoteKnowledgeProvider({ fetchRequest: async () => response({}, 503) })
   await assert.rejects(http.expand('a'), /HTTP 503/)
+  const detail = new RemoteKnowledgeProvider({ fetchRequest: async () => response({ detail: 'Ollama model unavailable' }, 503) })
+  await assert.rejects(detail.search('a'), /HTTP 503: Ollama model unavailable/)
   const network = new RemoteKnowledgeProvider({ fetchRequest: async () => { throw new Error('offline') } })
   await assert.rejects(network.search('a'), /offline/)
   const json = new RemoteKnowledgeProvider({ fetchRequest: async () => ({ ok: true, json: async () => { throw new Error('bad JSON') } }) })

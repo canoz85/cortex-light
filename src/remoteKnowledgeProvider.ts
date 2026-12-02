@@ -28,7 +28,7 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
   private readonly fetchRequest: typeof fetch
 
   constructor(options: { timeoutMs?: number; fetchRequest?: typeof fetch } = {}) {
-    this.timeoutMs = options.timeoutMs ?? 10000
+    this.timeoutMs = options.timeoutMs ?? 150000
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) throw new RangeError('Invalid request timeout')
     this.fetchRequest = options.fetchRequest ?? ((...args) => globalThis.fetch(...args))
   }
@@ -45,7 +45,16 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
     try {
       return await Promise.race([timeout, (async () => {
         const response = await this.fetchRequest(url, { signal: controller.signal })
-        if (!response.ok) throw new Error(`Knowledge request failed with HTTP ${response.status}`)
+        if (!response.ok) {
+          let detail = ''
+          try {
+            const body: unknown = await response.json()
+            if (isRecord(body) && typeof body.detail === 'string') detail = `: ${body.detail}`
+          } catch (error) {
+            console.error('Parsing knowledge error response failed:', error)
+          }
+          throw new Error(`Knowledge request failed with HTTP ${response.status}${detail}`)
+        }
         let value: unknown
         try {
           value = await response.json()

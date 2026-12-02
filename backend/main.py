@@ -1,13 +1,49 @@
+import os
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from knowledge.models import KnowledgeFragment
-from providers.base import KnowledgeProvider
+from providers.base import KnowledgeProvider, KnowledgeProviderError
+from providers.ollama_provider import OllamaKnowledgeProvider
 from providers.static_provider import StaticKnowledgeProvider
 
+
+def raw_logging_enabled() -> bool:
+    value = os.getenv("CORTEXLIGHT_LOG_RAW_LLM", "false").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError("CORTEXLIGHT_LOG_RAW_LLM must be a boolean")
+
+
+def create_provider() -> KnowledgeProvider:
+    mode = os.getenv("CORTEXLIGHT_KNOWLEDGE_PROVIDER", "static")
+    if mode == "static":
+        return StaticKnowledgeProvider()
+    if mode == "ollama":
+        temperature = os.getenv("OLLAMA_TEMPERATURE")
+        seed = os.getenv("OLLAMA_SEED")
+        return OllamaKnowledgeProvider(
+            base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+            model=os.getenv("OLLAMA_MODEL", ""),
+            timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120")),
+            log_raw_llm=raw_logging_enabled(),
+            temperature=float(temperature) if temperature is not None else None,
+            seed=int(seed) if seed is not None else None,
+        )
+    raise ValueError(f"Unknown knowledge provider: {mode}")
+
+
 app = FastAPI(title="CortexLight Knowledge API")
-_provider: KnowledgeProvider = StaticKnowledgeProvider()
+_provider = create_provider()
+
+
+@app.exception_handler(KnowledgeProviderError)
+async def provider_error(_request: Request, error: KnowledgeProviderError) -> JSONResponse:
+    return JSONResponse(status_code=error.status_code, content={"detail": str(error)})
 
 
 def get_provider() -> KnowledgeProvider:
