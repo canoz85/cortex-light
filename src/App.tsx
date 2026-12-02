@@ -8,8 +8,8 @@ import type { Viewport } from './interaction'
 import { getScreenPositions, renderGraph } from './renderer'
 import { createSimulation, defaultSimulationParameters } from './simulation'
 import type { Simulation, SimulationParameters } from './simulation'
-import { StaticKnowledgeProvider } from './staticKnowledgeProvider'
-import type { KnowledgeNode, KnowledgeProvider } from './knowledge'
+import { createKnowledgeProvider } from './knowledgeProviderFactory'
+import type { KnowledgeNode } from './knowledge'
 
 const controls: { key: 'repulsion' | 'springStrength' | 'springLength' | 'damping'; label: string; min: number; max: number; step: number }[] = [
   { key: 'repulsion', label: 'Repulsion', min: 0, max: 50000, step: 500 },
@@ -18,7 +18,7 @@ const controls: { key: 'repulsion' | 'springStrength' | 'springLength' | 'dampin
   { key: 'damping', label: 'Damping', min: 0, max: 1, step: 0.01 },
 ]
 
-export default function App() {
+export default function App({ providerMode }: { providerMode?: string } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef<Camera>({ x: 505, y: 490, zoom: 1 })
   const selectedRef = useRef<string | null>(null)
@@ -31,7 +31,7 @@ export default function App() {
   const graphStore = graphStoreRef.current
   const explorationRef = useRef<ReturnType<typeof createExploration> | null>(null)
   if (!explorationRef.current) {
-    const provider: KnowledgeProvider = new StaticKnowledgeProvider()
+    const provider = createKnowledgeProvider(providerMode)
     explorationRef.current = createExploration({
       provider, graphStore,
       getCenter: () => ({ x: cameraRef.current.x, y: cameraRef.current.y }),
@@ -70,7 +70,7 @@ export default function App() {
       onSelect: (id) => {
         selectedRef.current = id
         setExpansionStatus(id ? { id, state: exploration.getExpansionState(id) } : null)
-        if (id) void exploration.expand(id).catch(() => {})
+        if (id) void exploration.expand(id).catch((error) => { console.error('Knowledge expansion failed:', error) })
       },
     })
     let frame = 0
@@ -134,7 +134,8 @@ export default function App() {
       if (version !== searchVersion.current) return
       setResults(result.nodes)
       setSearchStatus('done')
-    } catch {
+    } catch (error) {
+      console.error('Knowledge search failed:', error)
       if (version !== searchVersion.current) return
       setResults([])
       setSearchStatus('failed')
@@ -150,7 +151,8 @@ export default function App() {
       setResults([])
       setSearchStatus('idle')
       searchVersion.current++
-    } catch {
+    } catch (error) {
+      console.error('Adding knowledge concept failed:', error)
       setSearchStatus('failed')
     }
   }
