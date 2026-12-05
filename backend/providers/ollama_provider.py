@@ -176,6 +176,17 @@ class OllamaKnowledgeProvider:
         self._nodes = staged
         return KnowledgeFragment(nodes=[node.model_copy() for node in nodes], edges=[])
 
+    async def resolve(self, query: str) -> KnowledgeNode:
+        label = query.strip()
+        key = normalized(label)
+        if not key:
+            raise KnowledgeProviderError("Enter a concept to add", 422)
+        node_id = identifier("concept", key)
+        # Use the same registry and identity as generated concepts. Do not invent a description.
+        if node_id not in self._nodes:
+            self._nodes[node_id] = KnowledgeNode(id=node_id, label=label, description="")
+        return self._nodes[node_id].model_copy()
+
     async def expand(self, node_id: str) -> KnowledgeFragment:
         anchor = self._nodes.get(node_id)
         if anchor is None:

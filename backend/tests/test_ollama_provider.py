@@ -244,3 +244,66 @@ def test_raw_invalid_response_is_logged_before_validation(caplog):
     raw_index = next(i for i, message in enumerate(messages) if "invalid raw response" in message)
     validation_index = next(i for i, message in enumerate(messages) if "validation failed" in message)
     assert raw_index < validation_index
+
+
+def test_requested_concept_registration_after_alternatives_then_expansion_preserves_identity_and_prompts():
+    from providers.ollama_provider import EXPAND_PROMPT, SEARCH_PROMPT, normalized, identifier
+
+    requests = []
+    provider = mock_provider([
+        {"concepts": [concept("Alternative candidate")]},
+        {"concepts": [concept("Related")], "relationships": [relationship("Requested concept", "Related")]},
+        {"concepts": [concept("REQUESTED CONCEPT", "Later generated description")]},
+    ], requests)
+    candidates = run(provider.search("Requested concept"))
+    assert all(node.label != "Requested concept" for node in candidates.nodes)
+    requested = run(provider.resolve(" Requested concept "))
+    assert requested.id == identifier("concept", normalized("Requested concept"))
+    assert requested.label == "Requested concept"
+    assert requested.description == ""
+    assert provider._edges == {}
+    assert len(requests) == 1  # Registration does not trigger inference or relationship expansion.
+    assert run(provider.resolve("REQUESTED   CONCEPT")) == requested
+    expanded = run(provider.expand(requested.id))
+    assert expanded.nodes[0] == requested
+    assert expanded.edges[0].sourceId == requested.id
+    assert run(provider.search("Requested concept")).nodes == [requested]
+    assert requests[0]["messages"][1]["content"] == SEARCH_PROMPT + json.dumps("Requested concept")
+    assert requests[1]["messages"][1]["content"] == EXPAND_PROMPT + json.dumps({
+        "label": requested.label, "description": ""
+    })
+    requested.label = "Mutated caller copy"
+    assert run(provider.resolve("Requested concept")).label == "Requested concept"
+
+
+def test_resolve_reuses_generated_description_and_rejects_blank_without_inference():
+    requests = []
+    provider = mock_provider([{"concepts": [concept("Machine Learning", "Original description")]}], requests)
+    existing = run(provider.search("learning")).nodes[0]
+    assert run(provider.resolve(" MACHINE   LEARNING ")) == existing
+    for query in ("", " \t\n "):
+        with pytest.raises(KnowledgeProviderError) as error:
+            run(provider.resolve(query))
+        assert error.value.status_code == 422
+    assert len(requests) == 1
+
+
+def test_api_resolves_requested_label_then_expands_registered_ollama_node():
+    provider = mock_provider([
+        {"concepts": [concept("Alternative")]},
+        {"concepts": [concept("Related")], "relationships": [relationship("Requested", "Related")]},
+    ])
+    app.dependency_overrides[get_provider] = lambda: provider
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/knowledge/search", params={"q": "Requested"}).json()["nodes"][0]["label"] == "Alternative"
+            response = client.post("/api/knowledge/resolve", json={"query": "Requested"})
+            assert response.status_code == 200
+            node = response.json()
+            assert node["description"] == ""
+            result = client.get(f"/api/knowledge/expand/{node['id']}")
+            assert result.status_code == 200
+            assert result.json()["nodes"][0] == node
+            assert result.json()["edges"][0]["sourceId"] == node["id"]
+    finally:
+        app.dependency_overrides.clear()

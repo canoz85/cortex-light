@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from knowledge.models import KnowledgeFragment
+from knowledge.models import KnowledgeFragment, KnowledgeNode, ResolveRequest
 from providers.base import KnowledgeProvider, KnowledgeProviderError
 from providers.ollama_provider import OllamaKnowledgeProvider
 from providers.static_provider import StaticKnowledgeProvider
@@ -67,3 +67,10 @@ async def expand(
     nodeId: str, provider: Annotated[KnowledgeProvider, Depends(get_provider)]
 ) -> KnowledgeFragment:
     return await provider.expand(nodeId)
+
+
+@app.post("/api/knowledge/resolve", response_model=KnowledgeNode)
+async def resolve(
+    body: ResolveRequest, provider: Annotated[KnowledgeProvider, Depends(get_provider)]
+) -> KnowledgeNode:
+    return await provider.resolve(body.query)

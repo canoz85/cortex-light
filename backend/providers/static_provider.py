@@ -1,4 +1,8 @@
+import hashlib
+import unicodedata
+
 from knowledge.models import KnowledgeEdge, KnowledgeFragment, KnowledgeNode
+from providers.base import KnowledgeProviderError
 
 
 class StaticKnowledgeProvider:
@@ -40,3 +44,17 @@ class StaticKnowledgeProvider:
             nodes=[node.model_copy() for node in self._nodes if node.id in node_ids],
             edges=[edge.model_copy() for edge in edges],
         )
+
+    async def resolve(self, query: str) -> KnowledgeNode:
+        label = query.strip()
+        key = " ".join(unicodedata.normalize("NFKC", label).split()).lower()
+        if not key:
+            raise KnowledgeProviderError("Enter a concept to add", 422)
+        for node in self._nodes:
+            if " ".join(unicodedata.normalize("NFKC", node.label).split()).lower() == key:
+                return node.model_copy()
+        # Registered labels have no inferred description or relationships.
+        node_id = "requested-" + hashlib.sha256(key.encode("utf-8")).hexdigest()
+        node = KnowledgeNode(id=node_id, label=label, description="")
+        self._nodes += (node,)
+        return node.model_copy()

@@ -27,6 +27,14 @@ The API provides `GET /api/health`, `GET /api/knowledge/search?q=...`, and `GET 
 
 Routes receive the asynchronous `KnowledgeProvider` contract through the `get_provider` FastAPI dependency. The default implementation is `StaticKnowledgeProvider`; another provider can be supplied by overriding that dependency.
 
+### Requested-concept registration
+
+`POST /api/knowledge/resolve` accepts `{"query": "Requested concept"}` and returns a single `KnowledgeNode` with `id`, `label`, and `description`. Empty or whitespace-only labels return HTTP 422. The provider contract now includes `resolve(query) -> KnowledgeNode`; search and expansion response contracts are unchanged.
+
+Resolution reuses an existing normalized-label identity or registers the exact requested label. New registrations have `description: ""`, explicitly meaning unavailable, and no relationships. It performs no inference. The static provider can expand a registered label to the node itself with no edges. Ollama uses the same normalized-label hash and in-memory registry as generated candidates, so the returned ID supports subsequent inference through `/api/knowledge/expand/{nodeId}`. First-seen labels and descriptions remain stable, including an initially empty description. Registration shares the existing process-local lifetime and single-worker limitation; it is not persisted.
+
+The frontend submits searches only through Enter or Search, then uses this endpoint when adding the requested concept. Candidate insertion and requested-concept insertion do not trigger expansion. No semantic prompts were changed for registration.
+
 ## Ollama provider
 
 Ollama output is generated knowledge and is **not externally verified**. The application may show incorrect or invented concepts and relationships. The in-memory registry is shared by requests served by one backend process, not isolated per browser. Restarting the process clears it; multiple worker processes do not share a registry. Use one worker for a consistent exploration session.

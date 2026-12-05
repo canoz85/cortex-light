@@ -43,7 +43,7 @@ test('animation uses bounded simulation positions for drawing and interaction', 
   let refCount = 0
   const react = {
     useRef: (initial) => ({ current: refCount++ === 0 ? canvas : initial }),
-    useEffect: (effect) => { cleanup = effect() },
+    useEffect: (effect) => { const dispose = effect(); if (dispose) cleanup = dispose },
     useState: (initial) => [initial, () => {}],
   }
   const cache = new Map()
@@ -105,11 +105,11 @@ test('animation uses bounded simulation positions for drawing and interaction', 
     nextFrame(11000)
     const target = worldToScreen(reference.particles[1].x, reference.particles[1].y,
       { x: 505, y: 490, zoom: 1 }, 1000, 1000)
-    assert.deepEqual(lines[0], { key: 'moveTo', ...moved })
-    assert.deepEqual(lines[1], { key: 'lineTo', ...target })
-    assert.ok(text.some((entry) => entry.value === graph.nodes[0].label && entry.x === moved.x + 12 && entry.y === moved.y))
-    assert.ok(text.some((entry) => entry.value === graph.nodes[0].description))
-    assert.ok(text.some((entry) => entry.value === `${graph.nodes[0].label} ${graph.edges[0].label} ${graph.nodes[1].label}` && entry.y === (moved.y + target.y) / 2))
+    assert.ok(lines.some((line, index) => line.key === 'moveTo' && line.x === moved.x && line.y === moved.y &&
+      lines[index + 1]?.key === 'lineTo' && lines[index + 1].x === target.x && lines[index + 1].y === target.y))
+    assert.ok(text.some((entry) => entry.value === graph.nodes[0].label))
+    assert.ok(!text.some((entry) => entry.value === graph.nodes[0].description))
+    assert.ok(text.some((entry) => entry.value === graph.edges[0].label))
     const existingParticle = appSimulation.particles[0]
     appStore.merge({
       nodes: [{ id: 'dynamic', label: 'Dynamic', description: 'Added later', visual: { x: 1000, y: 900, radius: 2, phase: 0, speed: 1 } }],
@@ -122,12 +122,13 @@ test('animation uses bounded simulation positions for drawing and interaction', 
     nextFrame(11000)
     assert.equal(canvas.style.cursor, 'pointer')
     assert.ok(text.some((entry) => entry.value === 'Dynamic'))
-    assert.ok(text.some((entry) => entry.value === `${graph.nodes[0].label} connects Dynamic`))
+    assert.ok(text.some((entry) => entry.value === 'connects'))
     listeners.get('pointerdown')({ ...event('pointerdown', 1), clientX: dynamic.x, clientY: dynamic.y })
     listeners.get('pointerup')({ ...event('pointerup'), clientX: dynamic.x, clientY: dynamic.y })
     text.length = 0
     nextFrame(11000)
-    assert.ok(text.some((entry) => entry.value === 'Added later'))
+    assert.ok(text.some((entry) => entry.value === 'Dynamic'))
+    assert.ok(!text.some((entry) => entry.value === 'Added later'))
     assert.equal(JSON.stringify(graph), original)
     assert.equal(canvas.width, 2000)
     function findAll(element, type) {
@@ -138,7 +139,7 @@ test('animation uses bounded simulation positions for drawing and interaction', 
         ...(Array.isArray(children) ? children : [children]).flatMap((child) => findAll(child, type))]
     }
     const sliders = findAll(tree, 'input').filter((input) => input.props.type === 'range')
-    const buttons = findAll(tree, 'button')
+    const buttons = findAll(findAll(tree, 'details')[0], 'button')
     assert.equal(sliders.length, 4)
     sliders[0].props.onChange({ currentTarget: { value: '20000' } })
     assert.equal(appSimulation.getParameters().repulsion, 20000)
@@ -211,8 +212,16 @@ test('empty app searches, inserts a result, and expands on click but not drag', 
     if (!element || typeof element !== 'object') return []
     return [...(element.type === type ? [element] : []), ...findAll(element.props?.children, type)]
   }
+  function content(element) {
+    if (Array.isArray(element)) return element.map(content).join('')
+    return element && typeof element === 'object' ? content(element.props?.children) : String(element ?? '')
+  }
   try {
     let appSimulation
+    let appCamera
+    const rendererModule = load('renderer')
+    const renderGraph = rendererModule.renderGraph
+    rendererModule.renderGraph = (options) => { appCamera = options.camera; return renderGraph(options) }
     const simulationModule = load('simulation')
     const createSimulation = simulationModule.createSimulation
     simulationModule.createSimulation = (...args) => { appSimulation = createSimulation(...args); return appSimulation }
@@ -226,13 +235,26 @@ test('empty app searches, inserts a result, and expands on click but not drag', 
     let tree = render()
     frame(1000)
     assert.equal(appSimulation.particles.length, 0)
+    const fitButton = () => findAll(render(), 'button').find((button) => button.props.children === 'Fit to View')
+    assert.equal(fitButton().props.disabled, true)
+    const emptyCamera = { ...appCamera }
+    fitButton().props.onClick()
+    assert.deepEqual(appCamera, emptyCamera)
     let search = findAll(tree, 'input').find((input) => input.props.type === 'search')
     search.props.onChange({ currentTarget: { value: 'reinforcement learning' } })
-    await Promise.resolve()
-    await Promise.resolve()
     tree = render()
-    findAll(tree, 'button').find((button) => button.props.children === 'Reinforcement Learning').props.onClick()
+    findAll(tree, 'form')[0].props.onSubmit({ preventDefault() {} })
+    await new Promise(setImmediate)
+    tree = render()
+    findAll(tree, 'button').find((button) => String(button.props.children).includes('reinforcement learning')).props.onClick()
+    await new Promise(setImmediate)
     assert.equal(appSimulation.particles.length, 1)
+    let details = findAll(render(), 'aside')[0]
+    assert.match(content(details), /Reinforcement Learning/)
+    assert.match(content(details), /Learning behavior from rewards/)
+    assert.match(content(details), /ExplorationUnexplored/)
+    assert.match(content(details), /Connected concepts0/)
+    assert.match(content(details), /LLM-generated.*unverified/)
     assert.deepEqual({ x: appSimulation.particles[0].x, y: appSimulation.particles[0].y }, { x: 505, y: 490 })
     frame(1000)
     const send = (type, x, y, buttons = 0) => listeners.get(type)({ type, pointerType: 'mouse', pointerId: 1, button: 0, buttons, clientX: x, clientY: y })
@@ -246,17 +268,36 @@ test('empty app searches, inserts a result, and expands on click but not drag', 
     send('pointerup', 520, 500)
     await Promise.resolve()
     assert.equal(expansionCalls, 1)
+    const beforeExpansionCamera = { ...appCamera }
     tree = render()
     assert.ok(findAll(tree, 'p').some((item) => item.props.children === 'Loading connections…'))
     await finishExpansion()
     await Promise.resolve()
     await Promise.resolve()
     assert.ok(appSimulation.particles.length > 1)
+    details = findAll(render(), 'aside')[0]
+    assert.match(content(details), /ExplorationExpanded/)
+    assert.match(content(details), /Connected concepts[1-9]/)
+    assert.deepEqual(appCamera, beforeExpansionCamera)
+    appSimulation.particles[0].x = 10000
+    appSimulation.particles[0].y = -10000
+    const beforeFit = JSON.stringify(appSimulation.particles)
+    fitButton().props.onClick()
+    assert.notDeepEqual(appCamera, beforeExpansionCamera)
+    assert.equal(JSON.stringify(appSimulation.particles), beforeFit)
+    for (const particle of appSimulation.particles) {
+      const screen = load('camera').worldToScreen(particle.x, particle.y, appCamera, 1000, 1000)
+      assert.ok(screen.x >= 63 && screen.x <= 937 && screen.y >= 47 && screen.y <= 953)
+    }
+    frame(1000)
+    send('pointerdown', 5, 5, 1)
+    send('pointerup', 5, 5)
+    assert.equal(findAll(render(), 'aside').length, 0)
     search = findAll(render(), 'input').find((input) => input.props.type === 'search')
     search.props.onChange({ currentTarget: { value: 'no-such-concept' } })
-    await Promise.resolve()
-    await Promise.resolve()
-    assert.ok(findAll(render(), 'p').some((item) => item.props.children === 'No concepts found.'))
+    findAll(render(), 'form')[0].props.onSubmit({ preventDefault() {} })
+    await new Promise(setImmediate)
+    assert.ok(findAll(render(), 'p').some((item) => item.props.children === 'No alternative concepts found.'))
   } finally {
     cleanup?.()
     global.window = previousWindow

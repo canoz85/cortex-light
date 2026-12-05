@@ -33,7 +33,7 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
     this.fetchRequest = options.fetchRequest ?? ((...args) => globalThis.fetch(...args))
   }
 
-  private async request(url: string): Promise<KnowledgeFragment> {
+  private async request<T>(url: string, parse: (value: unknown) => T, options: RequestInit = {}): Promise<T> {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<never>((_, reject) => {
@@ -44,7 +44,7 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
     })
     try {
       return await Promise.race([timeout, (async () => {
-        const response = await this.fetchRequest(url, { signal: controller.signal })
+        const response = await this.fetchRequest(url, { ...options, signal: controller.signal })
         if (!response.ok) {
           let detail = ''
           try {
@@ -62,7 +62,7 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
           console.error('Parsing knowledge response failed:', error)
           throw new Error('Invalid knowledge response JSON')
         }
-        return parseFragment(value)
+        return parse(value)
       })()])
     } finally {
       clearTimeout(timer)
@@ -70,13 +70,22 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
   }
 
   async search(query: string): Promise<KnowledgeFragment> {
-    const params = new URLSearchParams({ q: query })
-    const result = await this.request(`/api/knowledge/search?${params}`)
+    if (!query.trim()) return { nodes: [], edges: [] }
+    const params = new URLSearchParams({ q: query.trim() })
+    const result = await this.request(`/api/knowledge/search?${params}`, parseFragment)
     return { nodes: result.nodes, edges: [] }
+  }
+
+  async resolve(query: string): Promise<KnowledgeNode> {
+    if (!query.trim()) throw new Error('Enter a concept to add')
+    return this.request('/api/knowledge/resolve', (value) => {
+      if (!isNode(value) || !value.id.trim() || !value.label.trim()) throw new Error('Invalid resolved concept response')
+      return { id: value.id, label: value.label, description: value.description }
+    }, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: query.trim() }) })
   }
 
   expand(nodeId: string): Promise<KnowledgeFragment> {
     if (nodeId === '.' || nodeId === '..') return Promise.reject(new Error('Invalid node ID'))
-    return this.request(`/api/knowledge/expand/${encodeURIComponent(nodeId)}`)
+    return this.request(`/api/knowledge/expand/${encodeURIComponent(nodeId)}`, parseFragment)
   }
 }

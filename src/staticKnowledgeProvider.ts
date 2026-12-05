@@ -1,4 +1,5 @@
-import type { KnowledgeFragment, KnowledgeProvider } from './knowledge'
+import { conceptKey } from './knowledge'
+import type { KnowledgeFragment, KnowledgeNode, KnowledgeProvider } from './knowledge'
 import { staticKnowledgeData } from './staticKnowledgeData'
 
 export class StaticKnowledgeProvider implements KnowledgeProvider {
@@ -28,5 +29,17 @@ export class StaticKnowledgeProvider implements KnowledgeProvider {
       nodes: this.data.nodes.filter((node) => nodeIds.has(node.id)).map((node) => ({ ...node })),
       edges: edges.map((edge) => ({ ...edge })),
     }
+  }
+
+  async resolve(query: string): Promise<KnowledgeNode> {
+    const label = query.trim()
+    const key = conceptKey(label)
+    if (!key) throw new Error('Enter a concept to add')
+    let node = this.data.nodes.find((item) => conceptKey(item.label) === key)
+    if (!node) {
+      node = { id: `requested-${encodeURIComponent(key)}`, label, description: '' }
+      this.data.nodes.push(node)
+    }
+    return { ...node }
   }
 }

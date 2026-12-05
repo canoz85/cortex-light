@@ -122,3 +122,29 @@ test('remote failures reach exploration and expansion can be retried', async () 
   assert.equal(exploration.getExpansionState('a'), 'expanded')
   assert.equal(graphStore.getGraph().edges.length, 1)
 })
+
+test('resolution posts the requested label, preserves server identity, and skips empty queries', async () => {
+  const calls = []
+  const provider = new RemoteKnowledgeProvider({ fetchRequest: async (url, options) => {
+    calls.push({ url, options })
+    return response({ id: 'server-id', label: 'A & ü/?#', description: '' })
+  } })
+  assert.deepEqual(await provider.search(' \t '), { nodes: [], edges: [] })
+  await assert.rejects(provider.resolve(' \t '), /Enter a concept/)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await provider.resolve(' A & ü/?# '), { id: 'server-id', label: 'A & ü/?#', description: '' })
+  assert.equal(calls[0].url, '/api/knowledge/resolve')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].options.headers['Content-Type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[0].options.body), { query: 'A & ü/?#' })
+  assert.ok(calls[0].options.signal instanceof AbortSignal)
+})
+
+test('resolution rejects malformed nodes and server failures without inventing an identity', async () => {
+  for (const invalid of [null, { nodes: [node], edges: [] }, { ...node, id: '' }, { ...node, label: ' ' }, { ...node, description: null }]) {
+    const provider = new RemoteKnowledgeProvider({ fetchRequest: async () => response(invalid) })
+    await assert.rejects(provider.resolve('requested'), /Invalid resolved concept/)
+  }
+  const provider = new RemoteKnowledgeProvider({ fetchRequest: async () => response({ detail: 'Cannot register concept' }, 503) })
+  await assert.rejects(provider.resolve('requested'), /HTTP 503: Cannot register concept/)
+})

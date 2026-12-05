@@ -73,3 +73,17 @@ test('sample identities and references are unique, stable, and protected from ca
   search.nodes[0].label = 'changed'
   assert.equal((await provider.search('agent')).nodes[0].label, 'Agent')
 })
+
+test('static resolution reuses known nodes and registers requested labels for later expansion', async () => {
+  const provider = new StaticKnowledgeProvider()
+  assert.equal((await provider.resolve(' MACHINE   LEARNING ')).id, 'machine-learning')
+  const node = await provider.resolve(' New requested concept / ü ')
+  assert.equal(node.label, 'New requested concept / ü')
+  assert.equal(node.description, '')
+  assert.deepEqual(await provider.resolve('NEW REQUESTED CONCEPT / ü'), node)
+  assert.deepEqual(await provider.expand(node.id), { nodes: [node], edges: [] })
+  assert.deepEqual((await provider.search('New requested concept')).nodes, [node])
+  node.label = 'Caller mutation'
+  assert.equal((await provider.resolve('new requested concept / ü')).label, 'New requested concept / ü')
+  await assert.rejects(provider.resolve('  '), /Enter a concept/)
+})

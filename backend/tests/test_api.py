@@ -55,6 +55,9 @@ def test_routes_accept_an_independent_async_provider(client):
         async def search(self, query: str) -> KnowledgeFragment:
             return KnowledgeFragment(nodes=[KnowledgeNode(id=query, label="Fake", description="Test")])
 
+        async def resolve(self, query: str) -> KnowledgeNode:
+            return KnowledgeNode(id="registered", label=query, description="")
+
         async def expand(self, node_id: str) -> KnowledgeFragment:
             return KnowledgeFragment(
                 nodes=[KnowledgeNode(id=node_id, label="Fake", description="Test")],
@@ -63,6 +66,9 @@ def test_routes_accept_an_independent_async_provider(client):
 
     app.dependency_overrides[get_provider] = lambda: FakeProvider()
     assert client.get("/api/knowledge/search", params={"q": "custom"}).json()["nodes"][0]["id"] == "custom"
+    assert client.post("/api/knowledge/resolve", json={"query": "Requested"}).json() == {
+        "id": "registered", "label": "Requested", "description": ""
+    }
     assert client.get("/api/knowledge/expand/custom").json()["edges"] == [
         {"id": "self", "sourceId": "custom", "targetId": "custom", "label": "is"}
     ]
@@ -73,3 +79,32 @@ def test_openapi_preserves_typescript_field_names(client):
     assert set(schema["KnowledgeNode"]["properties"]) == {"id", "label", "description"}
     assert set(schema["KnowledgeEdge"]["properties"]) == {"id", "sourceId", "targetId", "label"}
     assert set(schema["KnowledgeFragment"]["properties"]) == {"nodes", "edges"}
+
+
+def test_resolve_static_requested_concept_reuses_known_identity_and_registers_unknown(client):
+    from providers.static_provider import StaticKnowledgeProvider
+
+    provider = StaticKnowledgeProvider()
+    app.dependency_overrides[get_provider] = lambda: provider
+    known = client.post("/api/knowledge/resolve", json={"query": "  MACHINE   LEARNING "})
+    assert known.status_code == 200
+    assert known.json()["id"] == "machine-learning"
+    assert known.json()["description"]
+    requested = client.post("/api/knowledge/resolve", json={"query": " Novel requested topic "})
+    assert requested.status_code == 200
+    node = requested.json()
+    assert node["label"] == "Novel requested topic"
+    assert node["description"] == ""
+    assert client.post("/api/knowledge/resolve", json={"query": "NOVEL requested TOPIC"}).json() == node
+    assert client.get(f"/api/knowledge/expand/{node['id']}").json() == {"nodes": [node], "edges": []}
+    assert client.get("/api/knowledge/search", params={"q": node["label"]}).json()["nodes"] == [node]
+
+
+@pytest.mark.parametrize("body", [{}, {"query": ""}, {"query": " \t\n "}, {"query": None}])
+def test_resolve_rejects_empty_or_invalid_queries_without_calling_provider(client, body):
+    class UnusedProvider:
+        async def resolve(self, query):
+            raise AssertionError("Empty queries must not reach the provider")
+
+    app.dependency_overrides[get_provider] = lambda: UnusedProvider()
+    assert client.post("/api/knowledge/resolve", json=body).status_code == 422

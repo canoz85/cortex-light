@@ -7,6 +7,10 @@ class KnowledgeNode(BaseModel):
     description: str
 
 
+class ResolveRequest(BaseModel):
+    query: str = Field(min_length=1, pattern=r"\S")
+
+
 class KnowledgeEdge(BaseModel):
     id: str
     sourceId: str

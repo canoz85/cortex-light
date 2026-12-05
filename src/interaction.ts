@@ -1,4 +1,5 @@
-import { screenToWorld } from './camera'
+import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, screenToWorld } from './camera'
+import { nodeScreenRadius } from './graphView'
 import type { Camera, Point } from './camera'
 import type { Graph } from './graph'
 import type { Simulation } from './simulation'
@@ -36,7 +37,7 @@ export function createInteraction({ canvas, graph, camera, viewport, simulation,
       const position = positions.get(node.id)
       if (!position) return
       const distance = Math.hypot(point.x - position.x, point.y - position.y)
-      if (distance <= Math.max(12, node.visual.radius * renderedZoom) && distance < closestDistance) {
+      if (distance <= Math.max(12, nodeScreenRadius(node.visual.radius, renderedZoom)) && distance < closestDistance) {
         closestDistance = distance
         closest = node.id
       }
@@ -132,7 +133,8 @@ export function createInteraction({ canvas, graph, camera, viewport, simulation,
     const y = (event.clientY - rect.top) * height / rect.height
     const before = screenToWorld(x, y, camera, width, height)
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1)
-    camera.zoom = Math.max(0.1, Math.min(8, camera.zoom * Math.exp(-delta * 0.001)))
+    // A very large fitted graph may start below the manual minimum; zoom in smoothly from there.
+    camera.zoom = Math.max(Math.min(MIN_CAMERA_ZOOM, camera.zoom), Math.min(MAX_CAMERA_ZOOM, camera.zoom * Math.exp(-delta * 0.001)))
     const after = screenToWorld(x, y, camera, width, height)
     camera.x += before.x - after.x
     camera.y += before.y - after.y

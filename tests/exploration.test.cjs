@@ -126,3 +126,21 @@ test('deduplicates concurrent requests and retries failed expansions', async () 
   await exploration.expand('a')
   assert.equal(calls, 2)
 })
+
+test('search shares concurrent trimmed queries, skips blanks, and releases failed requests for retry', async () => {
+  let calls = 0, reject
+  const { exploration } = setup({ search: () => {
+    calls++
+    return calls === 1 ? new Promise((_, fail) => { reject = fail }) : Promise.resolve({ nodes: [], edges: [] })
+  } })
+  assert.deepEqual(await exploration.search('  '), { nodes: [], edges: [] })
+  const first = exploration.search(' topic ')
+  assert.equal(first, exploration.search('topic'))
+  await Promise.resolve()
+  assert.equal(calls, 1)
+  const failure = assert.rejects(first, /unavailable/)
+  reject(new Error('unavailable'))
+  await failure
+  await exploration.search('topic')
+  assert.equal(calls, 2)
+})

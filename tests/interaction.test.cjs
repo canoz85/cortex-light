@@ -42,7 +42,8 @@ function setup() {
   function send(type, x, y, buttons = 0) {
     listeners.get(type)({ type, pointerType: 'mouse', pointerId: 1, button: 0, buttons, clientX: x, clientY: y })
   }
-  return { graph, simulation, camera, interaction, send, selected: () => selected }
+  return { graph, simulation, camera, interaction, send, selected: () => selected,
+    wheel: (deltaY) => listeners.get('wheel')({ clientX: 600, clientY: 400, deltaY, deltaMode: 0, preventDefault() {} }) }
 }
 
 test('node click stays a click through five pixels and empty-space drag pans', () => {
@@ -104,4 +105,21 @@ test('cleanup releases an active node drag', () => {
   s.simulation.particles[0].vx = 60
   s.simulation.step()
   assert.notEqual(s.simulation.particles[0].x, 10)
+})
+
+test('wheel zoom remains anchored at the cursor and can smoothly leave a very wide fitted view', () => {
+  const s = setup()
+  const { screenToWorld } = load('camera')
+  const before = screenToWorld(600, 400, s.camera, 1000, 1000)
+  s.wheel(-100)
+  const after = screenToWorld(600, 400, s.camera, 1000, 1000)
+  assert.ok(Math.abs(before.x - after.x) < 1e-9 && Math.abs(before.y - after.y) < 1e-9)
+  assert.ok(s.camera.zoom > 2 && s.camera.zoom < 8)
+  s.camera.zoom = 0.001
+  s.wheel(-100)
+  assert.ok(s.camera.zoom > 0.001 && s.camera.zoom < 0.01)
+  s.wheel(100000)
+  assert.ok(s.camera.zoom > 0)
+  assert.equal(s.selected(), 'previous')
+  s.interaction.dispose()
 })

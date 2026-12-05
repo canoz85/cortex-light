@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from knowledge.models import KnowledgeFragment
+from knowledge.models import KnowledgeFragment, KnowledgeNode
 
 
 class KnowledgeProviderError(Exception):
@@ -11,5 +11,7 @@ class KnowledgeProviderError(Exception):
 
 class KnowledgeProvider(Protocol):
     async def search(self, query: str) -> KnowledgeFragment: ...
+
+    async def resolve(self, query: str) -> KnowledgeNode: ...
 
     async def expand(self, node_id: str) -> KnowledgeFragment: ...

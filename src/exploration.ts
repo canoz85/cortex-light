@@ -1,12 +1,14 @@
 import type { Point } from './camera'
 import type { GraphNode } from './graph'
 import type { GraphStore } from './graphStore'
-import type { KnowledgeNode, KnowledgeProvider } from './knowledge'
+import { conceptKey } from './knowledge'
+import type { KnowledgeFragment, KnowledgeNode, KnowledgeProvider } from './knowledge'
 
 export type ExpansionState = 'unexplored' | 'loading' | 'expanded' | 'failed'
 
 export type Exploration = {
   search: KnowledgeProvider['search']
+  resolveRequested: KnowledgeProvider['resolve']
   addResult: (node: KnowledgeNode) => void
   expand: (nodeId: string) => Promise<void>
   getExpansionState: (nodeId: string) => ExpansionState
@@ -22,6 +24,8 @@ export function createExploration(options: {
   const { provider, graphStore, getCenter, getPosition } = options
   const states = new Map<string, ExpansionState>()
   const pending = new Map<string, Promise<void>>()
+  const searches = new Map<string, Promise<KnowledgeFragment>>()
+  const resolutions = new Map<string, Promise<KnowledgeNode>>()
   const listeners = new Set<(nodeId: string, state: ExpansionState) => void>()
 
   function setState(id: string, state: ExpansionState) {
@@ -96,10 +100,35 @@ export function createExploration(options: {
   }
 
   return {
-    search: (query) => provider.search(query),
+    search: (query) => {
+      const term = query.trim()
+      if (!term) return Promise.resolve({ nodes: [], edges: [] })
+      const running = searches.get(term)
+      if (running) return running
+      const request = Promise.resolve().then(() => provider.search(term)).finally(() => searches.delete(term))
+      searches.set(term, request)
+      return request
+    },
+    resolveRequested: (query) => {
+      const term = query.trim()
+      if (!term) return Promise.reject(new Error('Enter a concept to add'))
+      const running = resolutions.get(term)
+      if (running) return running
+      const request = Promise.resolve().then(() => provider.resolve(term)).finally(() => resolutions.delete(term))
+      resolutions.set(term, request)
+      return request
+    },
     addResult,
     expand,
     getExpansionState: (id) => states.get(id) ?? 'unexplored',
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
+}
+
+export function partitionSearchResults(query: string, nodes: KnowledgeNode[]) {
+  const key = conceptKey(query)
+  return {
+    requested: nodes.find((node) => conceptKey(node.label) === key),
+    alternatives: nodes.filter((node) => conceptKey(node.label) !== key),
   }
 }
