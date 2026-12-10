@@ -169,7 +169,7 @@ test('App records only intentional visits; history navigation makes no provider 
   assert.deepEqual(app.simulation.getParameters(), parameters)
   assert.deepEqual(app.history.getSnapshot().entries, entries)
   assert.equal(app.camera.zoom, 2.3)
-  assert.ok(calls.every((call) => call.length === 2))
+  assert.ok(calls.every((call) => call.length === (call[0] === 'expand' ? 3 : 2)))
   app.button('Back').props.onClick()
   app.click('b-related'); await flush()
   assert.deepEqual(app.history.getPath().map((visit) => visit.nodeId), ['a', 'b', 'b-related'])
@@ -200,4 +200,43 @@ test('history navigation leaves in-flight searches usable and supersedes a pendi
   assert.equal(app.store.getGraph().nodes.some((node) => node.id === 'c'), false)
   assert.equal(app.button('Add “c”').props.disabled, false)
   assert.equal(calls.some(([operation]) => operation === 'expand'), false)
+})
+
+test('anchor enrichment updates selected details without changing history, relationships, or visual state', async (t) => {
+  const pending = deferred()
+  const anchor = { id: 'cat', label: 'Cat', description: '' }
+  const app = setup(t, {
+    search: async () => ({ nodes: [], edges: [] }), resolve: async () => anchor,
+    expand: async () => pending.promise,
+  })
+  await app.add('cat')
+  const original = app.store.getGraph().nodes[0]
+  app.store.merge({ nodes: [{ id: 'animal', label: 'Animal', description: 'An existing concept.',
+    visual: { ...original.visual, x: original.visual.x + 160 } }],
+  edges: [{ id: 'ca', sourceId: 'cat', targetId: 'animal', label: 'is an' }] })
+  app.simulation.pin('cat', 120, 200)
+  app.simulation.particles[0].vx = 4
+  app.click('cat'); await flush()
+  const history = app.history.getSnapshot(), before = app.store.getGraph()
+  const particles = [...app.simulation.particles], motion = structuredClone(particles)
+  const camera = { ...app.camera }, parameters = app.simulation.getParameters()
+  pending.resolve({ nodes: [{ ...anchor, description: 'An unverified generated definition of Cat.' }], edges: [] })
+  await flush()
+  assert.equal(app.selected(), 'Cat')
+  assert.deepEqual(app.history.getSnapshot(), history)
+  assert.deepEqual(app.camera, camera)
+  assert.deepEqual(app.simulation.getParameters(), parameters)
+  assert.deepEqual(app.simulation.particles, motion)
+  particles.forEach((particle, index) => assert.equal(app.simulation.particles[index], particle))
+  const after = app.store.getGraph()
+  assert.deepEqual(after.edges, before.edges)
+  assert.equal(after.nodes.length, before.nodes.length)
+  after.nodes.forEach((node, index) => assert.deepEqual(node.visual, before.nodes[index].visual))
+  const panel = findAll(app.render(), 'aside')[0]
+  assert.match(content(panel), /An unverified generated definition of Cat/)
+  assert.match(content(panel), /Expanded/)
+  assert.match(content(panel), /LLM-generated concepts and relationships are unverified/)
+  app.store.addNode({ ...original, description: after.nodes[0].description })
+  assert.deepEqual(app.history.getSnapshot(), history)
+  assert.equal(app.simulation.particles.length, 2)
 })

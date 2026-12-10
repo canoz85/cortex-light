@@ -13,3 +13,6 @@ pytest-cache-files-*/
 htmlcov/
 *.egg-info/
 build/
+
+# Local evaluation artifacts and manual annotations
+backend/evaluation/runs/

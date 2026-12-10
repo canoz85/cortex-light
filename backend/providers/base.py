@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from knowledge.models import KnowledgeFragment, KnowledgeNode
+from knowledge.models import GraphContext, KnowledgeFragment, KnowledgeNode
 
 
 class KnowledgeProviderError(Exception):
@@ -14,4 +14,4 @@ class KnowledgeProvider(Protocol):
 
     async def resolve(self, query: str) -> KnowledgeNode: ...
 
-    async def expand(self, node_id: str) -> KnowledgeFragment: ...
+    async def expand(self, node_id: str, context: GraphContext | None = None) -> KnowledgeFragment: ...

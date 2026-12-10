@@ -1,0 +1,275 @@
+{
+  "version": "context-seeds-1",
+  "concepts": [
+    {
+      "id": "cat",
+      "label": "Cat",
+      "description": "A domesticated feline mammal.",
+      "neighbors": [
+        {
+          "label": "Mammal",
+          "description": "A warm-blooded vertebrate with hair."
+        },
+        {
+          "label": "Whiskers",
+          "description": "Sensory hairs found on many mammals."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Cat",
+          "target": "Mammal",
+          "label": "is a"
+        },
+        {
+          "source": "Whiskers",
+          "target": "Cat",
+          "label": "are found on"
+        }
+      ]
+    },
+    {
+      "id": "currency",
+      "label": "Currency",
+      "description": "A form of money in use.",
+      "neighbors": [
+        {
+          "label": "Money",
+          "description": "A medium used in exchange."
+        },
+        {
+          "label": "Banknote",
+          "description": "A paper form of money."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Currency",
+          "target": "Money",
+          "label": "is a form of"
+        },
+        {
+          "source": "Banknote",
+          "target": "Currency",
+          "label": "can represent"
+        }
+      ]
+    },
+    {
+      "id": "mammal",
+      "label": "Mammal",
+      "description": "A vertebrate animal that feeds its young with milk.",
+      "neighbors": [
+        {
+          "label": "Vertebrate",
+          "description": "An animal with a backbone."
+        },
+        {
+          "label": "Cat",
+          "description": "A domesticated feline mammal."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Mammal",
+          "target": "Vertebrate",
+          "label": "is a"
+        },
+        {
+          "source": "Cat",
+          "target": "Mammal",
+          "label": "is a"
+        }
+      ]
+    },
+    {
+      "id": "emv-contactless",
+      "label": "EMV Contactless",
+      "description": "A set of contactless payment specifications.",
+      "neighbors": [
+        {
+          "label": "EMV",
+          "description": "A family of payment specifications."
+        },
+        {
+          "label": "Payment card",
+          "description": "A card used to make payments."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "EMV Contactless",
+          "target": "EMV",
+          "label": "uses"
+        },
+        {
+          "source": "Payment card",
+          "target": "EMV Contactless",
+          "label": "can support"
+        }
+      ]
+    },
+    {
+      "id": "deep-q-network",
+      "label": "Deep Q-Network",
+      "description": "A reinforcement learning method using a neural network to estimate action values.",
+      "neighbors": [
+        {
+          "label": "Reinforcement learning",
+          "description": "Learning actions through rewards."
+        },
+        {
+          "label": "Neural network",
+          "description": "A computational model with interconnected units."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Deep Q-Network",
+          "target": "Reinforcement learning",
+          "label": "is used in"
+        },
+        {
+          "source": "Neural network",
+          "target": "Deep Q-Network",
+          "label": "can estimate values for"
+        }
+      ]
+    },
+    {
+      "id": "token",
+      "label": "Token",
+      "description": "A unit or symbol used to represent something in a system.",
+      "neighbors": [
+        {
+          "label": "Symbol",
+          "description": "A mark or unit representing an item."
+        },
+        {
+          "label": "Lexer",
+          "description": "A program that converts text into tokens."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Token",
+          "target": "Symbol",
+          "label": "can act as a"
+        },
+        {
+          "source": "Lexer",
+          "target": "Token",
+          "label": "produces"
+        }
+      ]
+    },
+    {
+      "id": "paris",
+      "label": "Paris",
+      "description": "The capital city of France.",
+      "neighbors": [
+        {
+          "label": "France",
+          "description": "A country in Europe."
+        },
+        {
+          "label": "Seine",
+          "description": "A river in France."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Paris",
+          "target": "France",
+          "label": "is the capital of"
+        },
+        {
+          "source": "Seine",
+          "target": "Paris",
+          "label": "flows through"
+        }
+      ]
+    },
+    {
+      "id": "gravity",
+      "label": "Gravity",
+      "description": "An interaction associated with attraction between masses.",
+      "neighbors": [
+        {
+          "label": "Mass",
+          "description": "A property of matter."
+        },
+        {
+          "label": "Earth",
+          "description": "A planet in the Solar System."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Gravity",
+          "target": "Mass",
+          "label": "acts on"
+        },
+        {
+          "source": "Earth",
+          "target": "Gravity",
+          "label": "exerts"
+        }
+      ]
+    },
+    {
+      "id": "harry-potter",
+      "label": "Harry Potter",
+      "description": "A fictional character created by J. K. Rowling.",
+      "neighbors": [
+        {
+          "label": "Fictional character",
+          "description": "An invented person in a story."
+        },
+        {
+          "label": "J. K. Rowling",
+          "description": "A British author."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "Harry Potter",
+          "target": "Fictional character",
+          "label": "is a"
+        },
+        {
+          "source": "J. K. Rowling",
+          "target": "Harry Potter",
+          "label": "created"
+        }
+      ]
+    },
+    {
+      "id": "tcp",
+      "label": "TCP",
+      "description": "A transport protocol providing reliable ordered data delivery.",
+      "neighbors": [
+        {
+          "label": "Transport protocol",
+          "description": "A protocol used for communication between applications."
+        },
+        {
+          "label": "Internet protocol suite",
+          "description": "A family of protocols used for internet communication."
+        }
+      ],
+      "relationships": [
+        {
+          "source": "TCP",
+          "target": "Transport protocol",
+          "label": "is a"
+        },
+        {
+          "source": "Internet protocol suite",
+          "target": "TCP",
+          "label": "includes"
+        }
+      ]
+    }
+  ]
+}

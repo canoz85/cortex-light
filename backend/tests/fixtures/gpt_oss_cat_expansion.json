@@ -1,0 +1,15 @@
+{
+  "concepts": [
+    {"label": "Cat", "description": "A small domesticated carnivorous mammal."},
+    {"label": "Animal", "description": "A multicellular organism that consumes organic material."},
+    {"label": "Pet", "description": "An animal kept for companionship."},
+    {"label": "Feline", "description": "A member of the cat family."},
+    {"label": "Whiskers", "description": "Specialized sensory hairs found on many mammals."}
+  ],
+  "relationships": [
+    {"source": "Cat", "target": "Animal", "label": "is an"},
+    {"source": "Cat", "target": "Pet", "label": "can be kept as a"},
+    {"source": "Cat", "target": "Feline", "label": "is a"},
+    {"source": "Cat", "target": "Whiskers", "label": "has"}
+  ]
+}

@@ -29,9 +29,9 @@ Use `static` or omit `VITE_KNOWLEDGE_PROVIDER` to use the default local dataset.
 
 ## Runtime graph
 
-`createGraphStore(initial)` in `src/graphStore.ts` owns the runtime graph independently of the sample in `src/graph.ts`. `getGraph()` returns a copy, and `addNode(node)`, `addEdge(edge)`, and `merge({ nodes, edges })` return the entities actually added. Identical IDs and contents are ignored; conflicting IDs or edges with missing endpoints throw before any part of the fragment is applied. `subscribe(listener)` reports added fragments and returns an unsubscribe function.
+`createGraphStore(initial)` in `src/graphStore.ts` owns the runtime graph independently of the sample in `src/graph.ts`. `getGraph()` returns a copy, and `addNode(node)`, `addEdge(edge)`, and `merge({ nodes, edges })` return changed nodes (new or enriched) and newly added edges. Identical IDs and contents are ignored. An existing node's empty description can be filled with a nonblank description when its ID, canonical label, and all visual fields agree. Stale empty descriptions are ignored; different non-empty descriptions, other identity conflicts, and edges with missing endpoints throw before any part of the fragment is applied. Repeated enrichment is idempotent. `subscribe(listener)` reports changed fragments and returns an unsubscribe function.
 
-`createSimulation(graph)` owns the mutable particle state, pins, parameters, and accumulated time. Its `addGraph(fragment)` method validates and incorporates additions without replacing existing particles or resetting the simulation. New particles start at their visual coordinates and those coordinates are also used by `resetLayout()`.
+`createSimulation(graph)` owns the mutable particle state, pins, parameters, and accumulated time. Its `addGraph(fragment)` method validates and incorporates additions and description updates without replacing existing particles or resetting the simulation. Enrichment never adds duplicate particles or springs, moves nodes, or changes reset coordinates. New particles start at their visual coordinates and those coordinates are also used by `resetLayout()`.
 
 The app starts with an empty store, subscribes the existing simulation to additions, and reads the current graph for rendering and interaction. Search for a concept and select a result to add it near the camera center; the first appears at the center. Click a node to load its direct connections; dragging a node moves it without expanding it.
 
@@ -40,6 +40,8 @@ The app starts with an empty store, subscribes the existing simulation to additi
 Typing edits the search field. Press Enter or click **Search** to submit a nonempty, trimmed query. Concurrent submissions of the same trimmed query share one request. The UI shows loading feedback, disables duplicate submissions for that query, and lets a different query supersede it. A submission version prevents older successes, failures, or pending additions from changing the current results or adding an obsolete node. Failed searches show the service error and a **Retry search** action.
 
 Results separate the **Requested concept** from **Alternative concept candidates**. Add the requested label even if search returns only alternatives or no candidates. This calls the provider's `resolve(query)` operation before adding the returned node; it does not expand relationships. Existing identities and descriptions are reused. Unknown labels are registered by the active provider with an empty description, shown as **No description available**. Registration failures leave the Add action available for retry. Static registrations have no relationships; Ollama registrations can generate relationships on a later graph-node click.
+
+With backend `CORTEXLIGHT_CONCEPT_NORMALIZATION=enriched`, expansion can also fill an empty anchor description while reusing its identity and canonical label. The selected details panel refreshes without adding another concept or history visit, changing the selection, or resetting visual state. Strict mode remains the backend default. Generated descriptions remain unverified; see [backend configuration](backend/README.md#anchor-enrichment-and-concept-normalization-phase-733).
 
 ## Visual experience
 
@@ -64,6 +66,8 @@ History is in memory for the mounted application session and is cleared on reloa
 ## Knowledge providers
 
 `KnowledgeNode`, `KnowledgeEdge`, and `KnowledgeFragment` in `src/knowledge.ts` represent semantic data without visual or physical properties. The asynchronous `KnowledgeProvider` interface exposes `search(query)` and `expand(nodeId)`, each returning a fragment, plus `resolve(query)`, returning one registered `KnowledgeNode`. An empty `description` explicitly means unavailable. Provider implementations own identity creation and registration; the UI never constructs IDs.
+
+Exploration builds a detached one-hop graph context at expansion request time and supplies it as an optional second argument to `expand`. Incoming and outgoing edges retain their direction. Remote providers send it only when `VITE_CORTEXLIGHT_EXPANSION_MODE=context-aware`; the default remains the original GET request. The backend has its own matching mode setting. See [context-aware configuration](backend/README.md#context-aware-expansion-phase-82) for setup and registry limitations.
 
 `StaticKnowledgeProvider` in `src/staticKnowledgeProvider.ts` uses the local sample dataset. Search matches case-insensitive substrings of concept labels after trimming whitespace and returns nodes without edges; an empty query returns an empty fragment. Expansion returns the requested node, all direct incoming and outgoing edges, and their endpoints. Unknown IDs return an empty fragment. Results are copies with stable IDs and can be modified by callers without changing later results.
 

@@ -26,7 +26,7 @@ const explorationLabels: Record<ExpansionState, string> = {
   unexplored: 'Unexplored', loading: 'Loading connections', expanded: 'Expanded', failed: 'Failed — click the node to retry',
 }
 
-export default function App({ providerMode }: { providerMode?: string } = {}) {
+export default function App({ providerMode, expansionMode }: { providerMode?: string; expansionMode?: string } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef<Camera>({ x: 505, y: 490, zoom: 1 })
   const selectedRef = useRef<string | null>(null)
@@ -44,7 +44,7 @@ export default function App({ providerMode }: { providerMode?: string } = {}) {
   const selectionVersion = useRef(0)
   const explorationRef = useRef<ReturnType<typeof createExploration> | null>(null)
   if (!explorationRef.current) {
-    const provider = createKnowledgeProvider(providerMode)
+    const provider = createKnowledgeProvider(providerMode, expansionMode)
     explorationRef.current = createExploration({
       provider, graphStore,
       getCenter: () => ({ x: cameraRef.current.x, y: cameraRef.current.y }),

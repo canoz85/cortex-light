@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 
@@ -8,7 +9,9 @@ from fastapi.testclient import TestClient
 
 from main import app, create_provider, get_provider
 from providers.base import KnowledgeProviderError
-from providers.ollama_provider import OllamaKnowledgeProvider
+from providers.ollama_provider import (EXPAND_PROMPT, EXPAND_PROMPT_V1, EXPAND_PROMPT_V2,
+                                       SEARCH_PROMPT, SYSTEM_PROMPT, ExpansionResponse,
+                                       OllamaKnowledgeProvider, SearchResponse, get_expand_prompt)
 from providers.static_provider import StaticKnowledgeProvider
 
 
@@ -67,6 +70,7 @@ def test_search_expand_stable_identity_schema_and_unverified_prompt(caplog):
     assert "model=test-model" in caplog.text
 
 
+@pytest.mark.parametrize("version", ["v1", "v2"])
 @pytest.mark.parametrize("payload", [
     {"concepts": [concept("Agent")], "relationships": [relationship("Root", "Unknown")]},
     {"concepts": [concept("Agent")], "relationships": [relationship("Root", "Root")]},
@@ -77,8 +81,8 @@ def test_search_expand_stable_identity_schema_and_unverified_prompt(caplog):
     {"concepts": [concept(str(i)) for i in range(6)], "relationships": []},
     {"concepts": [concept("Agent")], "relationships": [{"source": "Root", "target": "Agent"}]},
 ])
-def test_invalid_expansion_rejected_atomically(payload):
-    provider = mock_provider([{"concepts": [concept("Root")]}, payload])
+def test_invalid_expansion_rejected_atomically(payload, version):
+    provider = mock_provider([{"concepts": [concept("Root")]}, payload], expand_prompt_version=version)
     root = run(provider.search("root")).nodes[0]
     with pytest.raises(KnowledgeProviderError):
         run(provider.expand(root.id))
@@ -128,6 +132,92 @@ def test_api_provider_override_returns_generated_results_and_error_details():
             assert "unknown endpoint" in failure.json()["detail"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_versioned_templates_preserve_exact_text_and_legacy_import():
+    assert EXPAND_PROMPT == EXPAND_PROMPT_V1
+    assert hashlib.sha256(EXPAND_PROMPT_V1.encode("utf-8")).hexdigest() == (
+        "7e505e2094374daf431da9889a02307b79d3fe38aae07cab155065ab08982c14"
+    )
+    assert hashlib.sha256(EXPAND_PROMPT_V2.encode("utf-8")).hexdigest() == (
+        "50755e3b4e36cee1d129bcbeb2056a1dd7740ac6d7d007985c731a7d1adc6241"
+    )
+    assert hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest() == (
+        "8f339edcef9e6fcfcdc96fd5286330ea09954448baf3568ff488bd6d1d251942"
+    )
+    assert hashlib.sha256(SEARCH_PROMPT.encode("utf-8")).hexdigest() == (
+        "b230e4173712145cc8af658fb13a5740556ca2ba46865e615e608c5e68387131"
+    )
+    assert get_expand_prompt("v1") == EXPAND_PROMPT_V1
+    assert get_expand_prompt("v2") == EXPAND_PROMPT_V2
+    default = mock_provider([])
+    assert default.expand_prompt_version == "v1" and default.expand_prompt == EXPAND_PROMPT_V1
+
+
+@pytest.mark.parametrize("direction", ["incoming", "outgoing", "both", "none"])
+def test_prompt_selection_changes_only_expansion_template_and_allows_either_direction(direction):
+    requests_by_version, fragments = [], []
+    for version in ("v1", "v2"):
+        requests = []
+        edges = []
+        if direction in ("outgoing", "both"):
+            edges.append(relationship("Root", "Related", "uses"))
+        if direction in ("incoming", "both"):
+            edges.append(relationship("Related", "Root", "supports"))
+        provider = mock_provider([
+            {"concepts": [concept("Root")]},
+            {"concepts": [concept("Related")], "relationships": edges},
+        ], requests, expand_prompt_version=version, temperature=0.2, seed=42)
+        anchor = run(provider.search("Root")).nodes[0]
+        fragments.append(run(provider.expand(anchor.id)))
+        assert requests[1]["messages"] == [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": get_expand_prompt(version) + json.dumps({
+                "label": "Root", "description": "A description",
+            })},
+        ]
+        assert requests[0]["format"] == SearchResponse.model_json_schema()
+        assert requests[1]["format"] == ExpansionResponse.model_json_schema()
+        assert requests[1]["options"] == {"temperature": 0.2, "seed": 42}
+        requests_by_version.append(requests)
+    # The same generated output keeps its identities regardless of template version.
+    assert fragments[0] == fragments[1]
+    assert len(fragments[0].edges) == {"incoming": 1, "outgoing": 1, "both": 2, "none": 0}[direction]
+    assert requests_by_version[0][0] == requests_by_version[1][0]
+    for request in (requests_by_version[0][1], requests_by_version[1][1]):
+        request.pop("messages")
+    assert requests_by_version[0][1] == requests_by_version[1][1]
+
+
+@pytest.mark.parametrize("version", ["", "V1", " v2", "v2 ", "v3", "yes", None])
+def test_invalid_prompt_versions_are_rejected_before_inference(version):
+    with pytest.raises(ValueError, match="CORTEXLIGHT_EXPAND_PROMPT_VERSION"):
+        get_expand_prompt(version)
+    with pytest.raises(ValueError, match="CORTEXLIGHT_EXPAND_PROMPT_VERSION"):
+        mock_provider([], expand_prompt_version=version)
+
+
+@pytest.mark.parametrize("version", [None, "v1", "v2"])
+def test_backend_environment_selects_expansion_template(monkeypatch, version):
+    monkeypatch.setenv("CORTEXLIGHT_KNOWLEDGE_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    if version is None:
+        monkeypatch.delenv("CORTEXLIGHT_EXPAND_PROMPT_VERSION", raising=False)
+    else:
+        monkeypatch.setenv("CORTEXLIGHT_EXPAND_PROMPT_VERSION", version)
+    provider = create_provider()
+    assert provider.expand_prompt_version == (version or "v1")
+    assert provider.expand_prompt == get_expand_prompt(version or "v1")
+
+
+@pytest.mark.parametrize("mode", ["static", "ollama"])
+@pytest.mark.parametrize("version", ["", "V2", "v3"])
+def test_backend_rejects_invalid_prompt_environment(monkeypatch, mode, version):
+    monkeypatch.setenv("CORTEXLIGHT_KNOWLEDGE_PROVIDER", mode)
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setenv("CORTEXLIGHT_EXPAND_PROMPT_VERSION", version)
+    with pytest.raises(ValueError, match="CORTEXLIGHT_EXPAND_PROMPT_VERSION"):
+        create_provider()
 
 
 def test_configuration_selects_static_or_ollama_without_fallback(monkeypatch):
@@ -307,3 +397,141 @@ def test_api_resolves_requested_label_then_expands_registered_ollama_node():
             assert result.json()["edges"][0]["sourceId"] == node["id"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_strict_mode_preserves_rejection_of_repeated_anchor(cat_expansion):
+    provider = mock_provider([cat_expansion])
+    assert provider.concept_normalization == "strict"
+    anchor = run(provider.resolve("Cat"))
+    with pytest.raises(KnowledgeProviderError, match="self-referencing concept"):
+        run(provider.expand(anchor.id))
+    assert provider._nodes == {anchor.id: anchor} and provider._edges == {}
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("label", ["Cat", "cAt", " ＣＡＴ ", "cat\t"])
+def test_enriched_mode_normalizes_anchor_identity_and_enriches_only_once(cat_expansion, caplog, version, label):
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    cat_expansion["concepts"][0]["label"] = label
+    provider = mock_provider([cat_expansion, cat_expansion], concept_normalization="enriched", expand_prompt_version=version)
+    anchor = run(provider.resolve("Cat"))
+    first = run(provider.expand(anchor.id))
+    assert first.nodes[0].id == anchor.id and first.nodes[0].label == "Cat"
+    assert first.nodes[0].description == "A small domesticated carnivorous mammal."
+    assert anchor.description == ""  # Caller copies are not changed by registry enrichment.
+    assert [node.label for node in first.nodes] == ["Cat", "Animal", "Pet", "Feline", "Whiskers"]
+    assert len({node.id for node in first.nodes}) == 5
+    assert len(first.edges) == 4 and all(edge.sourceId == anchor.id for edge in first.edges)
+    assert run(provider.resolve("ＣＡＴ")) == first.nodes[0]
+    assert run(provider.expand(anchor.id)) == first
+    events = [record.normalization for record in caplog.records if hasattr(record, "normalization")]
+    assert events == [{"normalized_concepts": 1, "enriched_descriptions": 1},
+                      {"normalized_concepts": 1, "enriched_descriptions": 0}]
+    assert sum("Ollama anchor enriched" in record.message for record in caplog.records) == 1
+    first.nodes[0].description = "Caller mutation"
+    assert run(provider.resolve("Cat")).description == "A small domesticated carnivorous mammal."
+
+
+def test_enriched_mode_preserves_existing_description_and_canonical_label(cat_expansion, caplog):
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    provider = mock_provider([{"concepts": [concept("CAT", "Existing description")]}, cat_expansion],
+                             concept_normalization="enriched")
+    anchor = run(provider.search("cat")).nodes[0]
+    fragment = run(provider.expand(anchor.id))
+    assert fragment.nodes[0] == anchor
+    event = next(record.normalization for record in caplog.records if hasattr(record, "normalization"))
+    assert event == {"normalized_concepts": 1, "enriched_descriptions": 0}
+    assert "Ollama anchor enriched" not in caplog.text
+
+
+def test_enrichment_alone_is_valid_without_relationships_or_discoveries(cat_expansion):
+    provider = mock_provider([{"concepts": cat_expansion["concepts"][:1], "relationships": []}],
+                             concept_normalization="enriched")
+    anchor = run(provider.resolve("Cat"))
+    fragment = run(provider.expand(anchor.id))
+    assert len(fragment.nodes) == 1 and fragment.edges == []
+    assert fragment.nodes[0].id == anchor.id and fragment.nodes[0].description
+
+
+def test_enriched_mode_does_not_require_an_anchor_definition(cat_expansion, caplog):
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    cat_expansion["concepts"] = cat_expansion["concepts"][1:]
+    provider = mock_provider([cat_expansion], concept_normalization="enriched")
+    anchor = run(provider.resolve("Cat"))
+    fragment = run(provider.expand(anchor.id))
+    assert fragment.nodes[0] == anchor and len(fragment.nodes) == 5 and len(fragment.edges) == 4
+    assert not any(hasattr(record, "normalization") for record in caplog.records)
+
+
+def test_enriched_anchor_is_returned_through_unchanged_api_fragment_contract(cat_expansion):
+    provider = mock_provider([cat_expansion], concept_normalization="enriched")
+    app.dependency_overrides[get_provider] = lambda: provider
+    try:
+        with TestClient(app) as client:
+            anchor = client.post("/api/knowledge/resolve", json={"query": "Cat"}).json()
+            assert anchor["description"] == ""
+            response = client.get(f"/api/knowledge/expand/{anchor['id']}")
+            assert response.status_code == 200
+            fragment = response.json()
+            assert set(fragment) == {"nodes", "edges"}
+            enriched = fragment["nodes"][0]
+            assert set(enriched) == {"id", "label", "description"}
+            assert enriched["id"] == anchor["id"] and enriched["label"] == anchor["label"]
+            assert enriched["description"] == cat_expansion["concepts"][0]["description"]
+            assert client.post("/api/knowledge/resolve", json={"query": "cat"}).json() == enriched
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("failure", ["self_loop", "unknown", "off_anchor", "duplicate_edge",
+                                     "duplicate_concept", "duplicate_anchor", "schema", "empty_description"])
+def test_enrichment_rolls_back_on_any_invalid_part_of_response(cat_expansion, caplog, failure):
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    if failure == "self_loop":
+        cat_expansion["relationships"].append(relationship("cat", "ＣＡＴ", "is"))
+    elif failure == "unknown":
+        cat_expansion["relationships"].append(relationship("Cat", "Missing"))
+    elif failure == "off_anchor":
+        cat_expansion["relationships"].append(relationship("Animal", "Pet"))
+    elif failure == "duplicate_edge":
+        cat_expansion["relationships"].append(relationship("cat", "ANIMAL", "IS AN"))
+    elif failure == "duplicate_concept":
+        cat_expansion["concepts"][-1] = concept("animal", "Conflicting duplicate")
+    elif failure == "duplicate_anchor":
+        cat_expansion["concepts"][-1] = concept("cat", "Conflicting anchor duplicate")
+    elif failure == "schema":
+        del cat_expansion["concepts"][-1]["description"]
+    else:
+        cat_expansion["concepts"][0]["description"] = " \t "
+    provider = mock_provider([cat_expansion], concept_normalization="enriched")
+    anchor = run(provider.resolve("Cat"))
+    before_nodes, before_edges = provider._nodes.copy(), provider._edges.copy()
+    with pytest.raises(KnowledgeProviderError):
+        run(provider.expand(anchor.id))
+    assert provider._nodes == before_nodes and provider._edges == before_edges
+    assert run(provider.resolve("Cat")).description == ""
+    assert not any(hasattr(record, "normalization") for record in caplog.records)
+    assert "Ollama anchor enriched" not in caplog.text
+
+
+@pytest.mark.parametrize("mode", [None, "strict", "enriched"])
+def test_backend_selects_concept_normalization(monkeypatch, mode):
+    monkeypatch.setenv("CORTEXLIGHT_KNOWLEDGE_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    if mode is None:
+        monkeypatch.delenv("CORTEXLIGHT_CONCEPT_NORMALIZATION", raising=False)
+    else:
+        monkeypatch.setenv("CORTEXLIGHT_CONCEPT_NORMALIZATION", mode)
+    assert create_provider().concept_normalization == (mode or "strict")
+
+
+@pytest.mark.parametrize("mode", ["", "Enriched", " enriched ", "invalid"])
+@pytest.mark.parametrize("provider_mode", ["static", "ollama"])
+def test_invalid_normalization_is_rejected_in_configuration_and_provider(monkeypatch, mode, provider_mode):
+    monkeypatch.setenv("CORTEXLIGHT_KNOWLEDGE_PROVIDER", provider_mode)
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setenv("CORTEXLIGHT_CONCEPT_NORMALIZATION", mode)
+    with pytest.raises(ValueError, match="CORTEXLIGHT_CONCEPT_NORMALIZATION"):
+        create_provider()
+    with pytest.raises(ValueError, match="CORTEXLIGHT_CONCEPT_NORMALIZATION"):
+        mock_provider([], concept_normalization=mode)

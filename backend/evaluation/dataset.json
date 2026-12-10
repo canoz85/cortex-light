@@ -1,0 +1,15 @@
+{
+  "version": "baseline-1",
+  "concepts": [
+    {"id": "cat", "label": "Cat"},
+    {"id": "currency", "label": "Currency"},
+    {"id": "mammal", "label": "Mammal"},
+    {"id": "emv-contactless", "label": "EMV Contactless"},
+    {"id": "deep-q-network", "label": "Deep Q-Network"},
+    {"id": "token", "label": "Token"},
+    {"id": "paris", "label": "Paris"},
+    {"id": "gravity", "label": "Gravity"},
+    {"id": "harry-potter", "label": "Harry Potter"},
+    {"id": "tcp", "label": "TCP"}
+  ]
+}

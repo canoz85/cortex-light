@@ -63,6 +63,8 @@ export function createSimulation(graph: Graph, options: Partial<SimulationParame
   function addGraph(fragment: GraphFragment) {
     const added = definitions.merge(fragment)
     added.nodes.forEach(({ id, visual }) => {
+      // Description-only changes update definitions without replacing particle state.
+      if (byId.has(id)) return
       const particle = { nodeId: id, x: visual.x, y: visual.y, vx: 0, vy: 0 }
       particles.push(particle)
       byId.set(id, particle)

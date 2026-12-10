@@ -25,6 +25,23 @@ const other = { id: 'b', label: 'B', description: 'Another concept' }
 const edge = { id: 'ab', sourceId: 'a', targetId: 'b', label: 'relates to' }
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data })
 
+test('context-aware expansion sends directed graph context by POST; baseline remains GET', async () => {
+  const calls = []
+  const fetchRequest = async (url, options) => { calls.push({ url, options }); return response({ nodes: [node], edges: [] }) }
+  const context = { anchor: node, relatedConcepts: [other], relationships: [{ ...edge, sourceId: 'b', targetId: 'a' }] }
+  const aware = new RemoteKnowledgeProvider({ fetchRequest, expansionMode: 'context-aware' })
+  await aware.expand('a', context)
+  assert.equal(calls[0].url, '/api/knowledge/expand/a')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].options.headers['Content-Type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[0].options.body), context)
+  await assert.rejects(aware.expand('a'), /context is required/)
+  const free = new RemoteKnowledgeProvider({ fetchRequest })
+  await free.expand('a', context)
+  assert.equal(calls[1].options.method, undefined)
+  assert.equal(calls[1].options.body, undefined)
+})
+
 test('default fetch uses the global receiver for search and expansion', async (t) => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async function (url) {

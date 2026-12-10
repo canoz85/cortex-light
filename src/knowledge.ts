@@ -21,9 +21,10 @@ export interface KnowledgeProvider {
   // Resolve or register the exact requested label without expanding relationships.
   // An empty description means no description is available.
   resolve(query: string): Promise<KnowledgeNode>
-  expand(nodeId: string): Promise<KnowledgeFragment>
+  expand(nodeId: string, context?: GraphContext): Promise<KnowledgeFragment>
 }
 
 export function conceptKey(label: string): string {
   return label.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 }
+import type { GraphContext } from './graphContext'

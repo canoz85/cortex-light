@@ -24,6 +24,23 @@ const { createGraphStore } = load('graphStore')
 const { createSimulation } = load('simulation')
 const { StaticKnowledgeProvider } = load('staticKnowledgeProvider')
 
+test('expansion receives a detached snapshot of the current one-hop graph', async () => {
+  let received
+  const provider = { expand: async (id, context) => { received = context; return { nodes: [], edges: [] } } }
+  const { exploration, graphStore } = setup(provider)
+  exploration.addResult({ id: 'a', label: 'A', description: 'Anchor' })
+  exploration.addResult({ id: 'b', label: 'B', description: 'Neighbor' })
+  graphStore.addEdge({ id: 'ba', sourceId: 'b', targetId: 'a', label: 'supports' })
+  const request = exploration.expand('a')
+  graphStore.addNode({ id: 'c', label: 'C', description: '', visual: { x: 0, y: 0, radius: 1, phase: 0, speed: 1 } })
+  await request
+  assert.deepEqual(received, { anchor: { id: 'a', label: 'A', description: 'Anchor' },
+    relatedConcepts: [{ id: 'b', label: 'B', description: 'Neighbor' }],
+    relationships: [{ id: 'ba', sourceId: 'b', targetId: 'a', label: 'supports' }] })
+  received.anchor.label = 'Changed'
+  assert.equal(graphStore.getGraph().nodes[0].label, 'A')
+})
+
 function setup(provider = new StaticKnowledgeProvider()) {
   const graphStore = createGraphStore()
   const simulation = createSimulation(graphStore.getGraph(), { timeStep: 1, repulsion: 0, springStrength: 0, damping: 1 })
@@ -143,4 +160,60 @@ test('search shares concurrent trimmed queries, skips blanks, and releases faile
   await failure
   await exploration.search('topic')
   assert.equal(calls, 2)
+})
+
+test('Cat regression enriches an existing anchor and discovers four concepts while preserving visual state', async () => {
+  const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../backend/tests/fixtures/gpt_oss_cat_expansion.json'), 'utf8'))
+  const fragment = {
+    nodes: fixture.concepts.map(({ label, description }) => ({ id: label.toLowerCase(), label, description })),
+    edges: fixture.relationships.map(({ source, target, label }, index) => ({
+      id: `cat-${index}`, sourceId: source.toLowerCase(), targetId: target.toLowerCase(), label,
+    })),
+  }
+  let calls = 0
+  const { exploration, graphStore, simulation, camera } = setup({ expand: async () => { calls++; return fragment } })
+  const anchor = { id: 'cat', label: 'Cat', description: '' }
+  exploration.addResult(anchor)
+  const particle = simulation.particles[0], visual = graphStore.getGraph().nodes[0].visual
+  simulation.pin('cat', 120, 200)
+  particle.vx = 4
+  simulation.advance(0.75)
+  await exploration.expand('cat')
+  assert.equal(exploration.getExpansionState('cat'), 'expanded')
+  assert.deepEqual(graphStore.getGraph().nodes.map(n => n.label), ['Cat', 'Animal', 'Pet', 'Feline', 'Whiskers'])
+  assert.equal(graphStore.getGraph().nodes[0].description, fixture.concepts[0].description)
+  assert.deepEqual(graphStore.getGraph().nodes[0].visual, visual)
+  assert.equal(graphStore.getGraph().edges.length, 4)
+  assert.equal(simulation.particles.length, 5)
+  assert.equal(simulation.particles[0], particle)
+  assert.equal(particle.x, 120)
+  assert.equal(particle.y, 200)
+  assert.equal(particle.vx, 4)
+  assert.deepEqual(camera, { x: 25, y: 50, zoom: 2 })
+  exploration.addResult(anchor) // Stale empty candidates must not erase enrichment.
+  exploration.addResult(fragment.nodes[0])
+  await exploration.expand('cat')
+  assert.equal(calls, 1)
+  assert.equal(simulation.particles.length, 5)
+})
+
+test('failed enrichment preserves graph and particles, and a valid retry enriches atomically', async () => {
+  let response
+  const { exploration, graphStore, simulation } = setup({ expand: async () => response })
+  const anchor = { id: 'cat', label: 'Cat', description: '' }
+  exploration.addResult(anchor)
+  const before = graphStore.getGraph(), particle = simulation.particles[0]
+  const enriched = { ...anchor, description: 'Generated definition.' }
+  response = { nodes: [enriched, { id: 'new', label: 'New', description: 'New definition.' }],
+    edges: [{ id: 'bad', sourceId: 'cat', targetId: 'missing', label: 'uses' }] }
+  await assert.rejects(exploration.expand('cat'), /unknown node/)
+  assert.equal(exploration.getExpansionState('cat'), 'failed')
+  assert.deepEqual(graphStore.getGraph(), before)
+  assert.equal(simulation.particles.length, 1)
+  assert.equal(simulation.particles[0], particle)
+  response = { nodes: [enriched], edges: [] }
+  await exploration.expand('cat')
+  assert.equal(exploration.getExpansionState('cat'), 'expanded')
+  assert.equal(graphStore.getGraph().nodes[0].description, enriched.description)
+  assert.equal(simulation.particles[0], particle)
 })

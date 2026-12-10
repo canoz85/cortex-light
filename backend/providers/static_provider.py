@@ -1,7 +1,7 @@
 import hashlib
 import unicodedata
 
-from knowledge.models import KnowledgeEdge, KnowledgeFragment, KnowledgeNode
+from knowledge.models import GraphContext, KnowledgeEdge, KnowledgeFragment, KnowledgeNode
 from providers.base import KnowledgeProviderError
 
 
@@ -33,7 +33,9 @@ class StaticKnowledgeProvider:
             edges=[],
         )
 
-    async def expand(self, node_id: str) -> KnowledgeFragment:
+    async def expand(self, node_id: str, context: GraphContext | None = None) -> KnowledgeFragment:
+        if context is not None and context.anchor.id != node_id:
+            raise KnowledgeProviderError("Context anchor does not match requested node", 422)
         if not any(node.id == node_id for node in self._nodes):
             return KnowledgeFragment()
         edges = [edge for edge in self._edges if edge.sourceId == node_id or edge.targetId == node_id]

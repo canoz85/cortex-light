@@ -1,6 +1,7 @@
 import type { Point } from './camera'
 import type { GraphNode } from './graph'
 import type { GraphStore } from './graphStore'
+import { buildGraphContext } from './graphContext'
 import { conceptKey } from './knowledge'
 import type { KnowledgeFragment, KnowledgeNode, KnowledgeProvider } from './knowledge'
 
@@ -57,9 +58,10 @@ export function createExploration(options: {
     const running = pending.get(nodeId)
     if (running) return running
     if (states.get(nodeId) === 'expanded') return Promise.resolve()
+    const snapshot = graphStore.getGraph()
     const request = Promise.resolve().then(async () => {
       try {
-        const fragment = await provider.expand(nodeId)
+        const fragment = await provider.expand(nodeId, buildGraphContext(snapshot, nodeId))
         const current = graphStore.getGraph()
         const existing = new Map(current.nodes.map((node) => [node.id, node]))
         const existingEdges = new Map(current.edges.map((edge) => [edge.id, edge]))
@@ -69,9 +71,8 @@ export function createExploration(options: {
         fragment.nodes.forEach((node) => {
           const previous = existing.get(node.id)
           if (previous) {
-            if (node.label !== previous.label || node.description !== previous.description) {
-              throw new Error(`Conflicting node ID: ${node.id}`)
-            }
+            // The store validates description enrichment atomically with the whole fragment.
+            nodes.push({ ...node, visual: previous.visual })
             return
           }
           const delta = offset(node.id)

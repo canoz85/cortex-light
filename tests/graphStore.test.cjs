@@ -77,3 +77,71 @@ test('simulation adds particles and springs while preserving motion, pins, param
   simulation.step()
   assert.notEqual(first.x, 0)
 })
+
+test('description enrichment keeps identities and visuals, is idempotent, and protects nonempty descriptions', () => {
+  const original = node('cat', 20)
+  const store = createGraphStore({ nodes: [original, node('animal', 30)], edges: [edge('ca', 'cat', 'animal')] })
+  const notifications = []
+  store.subscribe(change => notifications.push(change))
+  const enriched = { ...original, description: 'An unverified generated definition.' }
+  assert.deepEqual(store.merge({ nodes: [enriched, enriched] }), { nodes: [enriched], edges: [] })
+  assert.equal(store.getGraph().nodes.length, 2)
+  assert.deepEqual(store.getGraph().edges, [edge('ca', 'cat', 'animal')])
+  assert.deepEqual(store.getGraph().nodes[0].visual, original.visual)
+  assert.deepEqual(store.merge({ nodes: [enriched, original] }), { nodes: [], edges: [] })
+  assert.equal(notifications.length, 1)
+  for (const conflict of [
+    { ...enriched, description: 'A conflicting definition.' },
+    { ...enriched, label: 'CAT' },
+    { ...enriched, visual: { ...enriched.visual, x: 999 } },
+  ]) assert.throws(() => store.addNode(conflict), /Conflicting node/)
+  assert.equal(store.getGraph().nodes[0].description, enriched.description)
+  notifications[0].nodes[0].description = 'Listener mutation'
+  notifications[0].nodes[0].visual.x = 999
+  assert.deepEqual(store.getGraph().nodes[0], enriched)
+  const singleMerge = createGraphStore()
+  assert.deepEqual(singleMerge.merge({ nodes: [original, enriched] }), { nodes: [enriched], edges: [] })
+})
+
+test('description enrichment rolls back with conflicting duplicates, identities, or invalid relationships', () => {
+  const original = node('cat', 20), enriched = { ...original, description: 'Generated definition.' }
+  const store = createGraphStore({ nodes: [original, node('animal', 30)], edges: [edge('ca', 'cat', 'animal')] })
+  const snapshot = store.getGraph()
+  let notifications = 0
+  store.subscribe(() => { notifications++ })
+  for (const fragment of [
+    { nodes: [enriched, { ...enriched, description: 'Conflicting duplicate.' }] },
+    { nodes: [enriched, { ...node('animal', 30), label: 'Conflicting identity' }] },
+    { nodes: [enriched, node('new', 40)], edges: [edge('bad', 'new', 'missing')] },
+    { nodes: [enriched], edges: [edge('ca', 'animal', 'cat')] },
+    { nodes: [{ ...original, description: ' \t ' }] },
+  ]) {
+    assert.throws(() => store.merge(fragment), /Conflicting|unknown node/)
+    assert.deepEqual(store.getGraph(), snapshot)
+  }
+  assert.equal(notifications, 0)
+})
+
+test('simulation accepts description updates without replacing particles, springs, pins, or reset positions', () => {
+  const initial = { nodes: [node('cat', 0), node('animal', 12)], edges: [edge('ca', 'cat', 'animal')] }
+  const simulation = createSimulation(initial,
+    { timeStep: 1, repulsion: 0, springStrength: 1, springLength: 0, damping: 1 })
+  const [cat, animal] = simulation.particles
+  simulation.pin('cat', 2, 0)
+  cat.vx = 3
+  simulation.advance(0.75)
+  const parameters = simulation.getParameters()
+  const update = { nodes: [{ ...initial.nodes[0], description: 'Generated definition.' }], edges: [] }
+  simulation.addGraph(update)
+  simulation.addGraph(update)
+  assert.equal(simulation.particles.length, 2)
+  assert.equal(simulation.particles[0], cat)
+  assert.equal(simulation.particles[1], animal)
+  assert.equal(cat.vx, 3)
+  assert.deepEqual(simulation.getParameters(), parameters)
+  simulation.advance(0.25)
+  assert.equal(cat.x, 2)
+  assert.equal(animal.vx, -10) // Exactly one spring and the original accumulated time.
+  simulation.resetLayout()
+  assert.deepEqual(simulation.particles.map(({ x, y }) => ({ x, y })), [{ x: 0, y: 0 }, { x: 12, y: 0 }])
+})

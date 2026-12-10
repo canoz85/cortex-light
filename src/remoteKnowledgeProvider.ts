@@ -1,4 +1,5 @@
 import type { KnowledgeEdge, KnowledgeFragment, KnowledgeNode, KnowledgeProvider } from './knowledge'
+import type { GraphContext } from './graphContext'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -26,11 +27,14 @@ function parseFragment(value: unknown): KnowledgeFragment {
 export class RemoteKnowledgeProvider implements KnowledgeProvider {
   private readonly timeoutMs: number
   private readonly fetchRequest: typeof fetch
+  private readonly expansionMode: 'context-free' | 'context-aware'
 
-  constructor(options: { timeoutMs?: number; fetchRequest?: typeof fetch } = {}) {
+  constructor(options: { timeoutMs?: number; fetchRequest?: typeof fetch; expansionMode?: 'context-free' | 'context-aware' } = {}) {
     this.timeoutMs = options.timeoutMs ?? 150000
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) throw new RangeError('Invalid request timeout')
     this.fetchRequest = options.fetchRequest ?? ((...args) => globalThis.fetch(...args))
+    this.expansionMode = options.expansionMode ?? 'context-free'
+    if (this.expansionMode !== 'context-free' && this.expansionMode !== 'context-aware') throw new Error('Invalid expansion mode')
   }
 
   private async request<T>(url: string, parse: (value: unknown) => T, options: RequestInit = {}): Promise<T> {
@@ -84,8 +88,13 @@ export class RemoteKnowledgeProvider implements KnowledgeProvider {
     }, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: query.trim() }) })
   }
 
-  expand(nodeId: string): Promise<KnowledgeFragment> {
+  expand(nodeId: string, context?: GraphContext): Promise<KnowledgeFragment> {
     if (nodeId === '.' || nodeId === '..') return Promise.reject(new Error('Invalid node ID'))
-    return this.request(`/api/knowledge/expand/${encodeURIComponent(nodeId)}`, parseFragment)
+    const url = `/api/knowledge/expand/${encodeURIComponent(nodeId)}`
+    if (this.expansionMode === 'context-aware') {
+      if (!context) return Promise.reject(new Error('Graph context is required for context-aware expansion'))
+      return this.request(url, parseFragment, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(context) })
+    }
+    return this.request(url, parseFragment)
   }
 }

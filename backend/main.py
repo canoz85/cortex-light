@@ -4,22 +4,19 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from knowledge.models import KnowledgeFragment, KnowledgeNode, ResolveRequest
+from config import raw_logging_enabled, validate_concept_normalization, validate_context_representation, validate_expansion_mode
+from knowledge.models import GraphContext, KnowledgeFragment, KnowledgeNode, ResolveRequest
 from providers.base import KnowledgeProvider, KnowledgeProviderError
-from providers.ollama_provider import OllamaKnowledgeProvider
+from providers.ollama_provider import OllamaKnowledgeProvider, get_expand_prompt
 from providers.static_provider import StaticKnowledgeProvider
 
 
-def raw_logging_enabled() -> bool:
-    value = os.getenv("CORTEXLIGHT_LOG_RAW_LLM", "false").strip().lower()
-    if value in ("1", "true", "yes", "on"):
-        return True
-    if value in ("0", "false", "no", "off"):
-        return False
-    raise ValueError("CORTEXLIGHT_LOG_RAW_LLM must be a boolean")
-
-
 def create_provider() -> KnowledgeProvider:
+    expand_prompt_version = os.getenv("CORTEXLIGHT_EXPAND_PROMPT_VERSION", "v1")
+    get_expand_prompt(expand_prompt_version)
+    concept_normalization = validate_concept_normalization(os.getenv("CORTEXLIGHT_CONCEPT_NORMALIZATION", "strict"))
+    expansion_mode = validate_expansion_mode(os.getenv("CORTEXLIGHT_EXPANSION_MODE", "context-free"))
+    context_representation = validate_context_representation(os.getenv("CORTEXLIGHT_CONTEXT_REPRESENTATION", "original"))
     mode = os.getenv("CORTEXLIGHT_KNOWLEDGE_PROVIDER", "static")
     if mode == "static":
         return StaticKnowledgeProvider()
@@ -33,6 +30,10 @@ def create_provider() -> KnowledgeProvider:
             log_raw_llm=raw_logging_enabled(),
             temperature=float(temperature) if temperature is not None else None,
             seed=int(seed) if seed is not None else None,
+            expand_prompt_version=expand_prompt_version,
+            concept_normalization=concept_normalization,
+            expansion_mode=expansion_mode,
+            context_representation=context_representation,
         )
     raise ValueError(f"Unknown knowledge provider: {mode}")
 
@@ -67,6 +68,15 @@ async def expand(
     nodeId: str, provider: Annotated[KnowledgeProvider, Depends(get_provider)]
 ) -> KnowledgeFragment:
     return await provider.expand(nodeId)
+
+
+@app.post("/api/knowledge/expand/{nodeId}", response_model=KnowledgeFragment)
+async def expand_with_context(
+    nodeId: str, body: GraphContext, provider: Annotated[KnowledgeProvider, Depends(get_provider)]
+) -> KnowledgeFragment:
+    if body.anchor.id != nodeId:
+        raise KnowledgeProviderError("Context anchor does not match requested node", 422)
+    return await provider.expand(nodeId, body)
 
 
 @app.post("/api/knowledge/resolve", response_model=KnowledgeNode)
